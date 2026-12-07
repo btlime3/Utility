@@ -79,7 +79,7 @@
 
 /* ---------- QR ---------- */
 .qr-preview { display: grid; place-items: center; min-height: 320px; padding: 24px; }
-.qr-preview canvas { max-width: min(100%, 360px); height: auto !important; image-rendering: pixelated; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+.qr-preview canvas { max-width: min(100%, 360px); height: auto !important; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
 .qr-read-img { position: relative; align-self: center; max-width: 100%; }
 .qr-read-img canvas { display: block; max-width: 100%; max-height: 340px; width: auto; height: auto; margin: 0 auto; border-radius: 8px; border: 1px solid var(--border); }
 .qr-text { font-family: var(--mono); font-size: 14px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; word-break: break-all; }
@@ -117,3 +117,17 @@
 }
 @keyframes sym-pop { 0% { opacity: 0; transform: translate(-50%, 4px); } 15%, 75% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
 .sym.wide { grid-column: span 2; font-size: 20px; }
+.qr-design { display: flex; flex-direction: column; gap: 14px; }
+.qr-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.qr-presets button {
+  font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-2); cursor: pointer; transition: border-color .15s, color .15s, background-color .15s;
+}
+.qr-presets button:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.qr-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.qr-color { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--text-2); }
+.qr-colors .color-in { width: 40px; height: 34px; padding: 2px; }
+.qr-out { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.qr-out .badge:empty { display: none; }
+.qr-preview canvas { background-image: linear-gradient(45deg, var(--checker) 25%, transparent 25%), linear-gradient(-45deg, var(--checker) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, var(--checker) 75%), linear-gradient(-45deg, transparent 75%, var(--checker) 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; }
+.qr-preview { align-content: center; }

@@ -912,21 +912,184 @@
 
   let qrMatrix = null; // { n, dark(r,c) }
   const qrCanvas = $('#qr-canvas');
-  const QUIET = 4;
+  const qrDesign = { dot: 'square', eye: 'square', logo: null }; // logo: { img, url }
+  const segVal = (sel, key) => {
+    U.$$(`${sel} button`).forEach((b) => b.addEventListener('click', () => {
+      U.$$(`${sel} button`).forEach((x) => x.classList.toggle('active', x === b));
+      qrDesign[key] = b.dataset.v;
+      qrMake();
+    }));
+  };
+  segVal('#qr-dot', 'dot');
+  segVal('#qr-eye', 'eye');
+
+  /** 모양별 경로(SVG path 문법, 모듈 1칸 = 1 단위). 캔버스는 Path2D 로 같은 경로를 그립니다. */
+  const f2 = (v) => +v.toFixed(3);
+  const rrect = (x, y, w, h, r) => {
+    r = Math.min(r, w / 2, h / 2);
+    return `M${f2(x + r)} ${f2(y)}h${f2(w - 2 * r)}a${f2(r)} ${f2(r)} 0 0 1 ${f2(r)} ${f2(r)}v${f2(h - 2 * r)}a${f2(r)} ${f2(r)} 0 0 1 ${f2(-r)} ${f2(r)}h${f2(-(w - 2 * r))}a${f2(r)} ${f2(r)} 0 0 1 ${f2(-r)} ${f2(-r)}v${f2(-(h - 2 * r))}a${f2(r)} ${f2(r)} 0 0 1 ${f2(r)} ${f2(-r)}z`;
+  };
+  const circ = (cx, cy, r) => `M${f2(cx - r)} ${f2(cy)}a${f2(r)} ${f2(r)} 0 1 0 ${f2(2 * r)} 0a${f2(r)} ${f2(r)} 0 1 0 ${f2(-2 * r)} 0z`;
+  const modulePath = (x, y, style) => {
+    switch (style) {
+      case 'rounded': return rrect(x + 0.04, y + 0.04, 0.92, 0.92, 0.32);
+      case 'dot': return circ(x + 0.5, y + 0.5, 0.45);
+      case 'diamond': return `M${x + 0.5} ${f2(y + 0.02)}L${f2(x + 0.98)} ${y + 0.5}L${x + 0.5} ${f2(y + 0.98)}L${f2(x + 0.02)} ${y + 0.5}z`;
+      default: return `M${x} ${y}h1v1h-1z`;
+    }
+  };
+  const eyePaths = (x, y, style) => {
+    if (style === 'circle') return { outer: circ(x + 3.5, y + 3.5, 3.5) + circ(x + 3.5, y + 3.5, 2.5), inner: circ(x + 3.5, y + 3.5, 1.5) };
+    if (style === 'rounded') return { outer: rrect(x, y, 7, 7, 2) + rrect(x + 1, y + 1, 5, 5, 1.3), inner: rrect(x + 2, y + 2, 3, 3, 0.9) };
+    return { outer: `M${x} ${y}h7v7h-7zM${x + 1} ${y + 1}v5h5v-5z`, inner: `M${x + 2} ${y + 2}h3v3h-3z` };
+  };
+  /** 지금 설정으로 그릴 모양 계산 */
+  const qrGeometry = () => {
+    const { n, dark } = qrMatrix;
+    const quiet = Number($('#qr-margin').value);
+    const inEye = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
+    // 로고 자리: 가운데를 비움 (모듈 중심이 상자 안이면 그리지 않음)
+    let logo = null;
+    if (qrDesign.logo) {
+      const side = Math.max(5, Math.round(n * Number($('#qr-logo-size').value) / 100));
+      const s = side + ((n - side) % 2); // 가운데 정렬되도록 홀짝 맞춤
+      logo = { x: (n - s) / 2, y: (n - s) / 2, s };
+    }
+    const inLogo = (r, c) => logo && c + 0.5 > logo.x - 0.3 && c + 0.5 < logo.x + logo.s + 0.3 && r + 0.5 > logo.y - 0.3 && r + 0.5 < logo.y + logo.s + 0.3;
+    // 정렬 패턴(작은 네모 표식): 판독기가 위치를 잡는 데 쓰므로 점 모양과 상관없이 꽉 찬 모양으로 그림
+    const ver = (n - 17) / 4;
+    const alignPos = [];
+    if (ver >= 2) {
+      const num = Math.floor(ver / 7) + 2;
+      const step = ver === 32 ? 26 : Math.ceil((ver * 4 + 4) / (num * 2 - 2)) * 2;
+      alignPos.push(6);
+      for (let pos = n - 7; alignPos.length < num; pos -= step) alignPos.splice(1, 0, pos);
+    }
+    const aligns = [];
+    alignPos.forEach((ay) => alignPos.forEach((ax) => {
+      if ((ax === 6 && ay === 6) || (ax === 6 && ay === n - 7) || (ax === n - 7 && ay === 6)) return;
+      aligns.push([ax, ay]);
+    }));
+    const inAlign = (r, c) => aligns.some(([ax, ay]) => Math.abs(c - ax) <= 2 && Math.abs(r - ay) <= 2);
+    let alignPath = '';
+    if (qrDesign.dot !== 'square') {
+      aligns.forEach(([ax, ay]) => {
+        alignPath += qrDesign.dot === 'dot' || qrDesign.eye === 'circle'
+          ? circ(ax + 0.5, ay + 0.5, 2.5) + circ(ax + 0.5, ay + 0.5, 1.5) + circ(ax + 0.5, ay + 0.5, 0.6)
+          : rrect(ax - 2, ay - 2, 5, 5, 1.2) + rrect(ax - 1, ay - 1, 3, 3, 0.6) + rrect(ax, ay, 1, 1, 0.3);
+      });
+    }
+    let mods = '';
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (!dark(r, c) || inEye(r, c) || inLogo(r, c)) continue;
+        if (alignPath && inAlign(r, c)) continue;
+        if (qrDesign.dot === 'square') { // 가로로 이어진 칸은 하나로 합쳐 파일 크기를 줄임
+          let w = 1;
+          while (c + w < n && dark(r, c + w) && !inEye(r, c + w) && !inLogo(r, c + w)) w++;
+          mods += `M${c} ${r}h${w}v1h-${w}z`;
+          c += w - 1;
+        } else mods += modulePath(c, r, qrDesign.dot);
+      }
+    }
+    const eyes = [[0, 0], [0, n - 7], [n - 7, 0]].map(([r, c]) => eyePaths(c, r, qrDesign.eye));
+    return { n, quiet, total: n + quiet * 2, mods, alignPath, eyeOuter: eyes.map((e) => e.outer).join(''), eyeInner: eyes.map((e) => e.inner).join(''), logo };
+  };
+  const qrColors = () => ({
+    fg: $('#qr-fg').value,
+    fg2: $('#qr-grad').checked ? $('#qr-fg2').value : null,
+    eye: $('#qr-eye-color').value,
+    bg: $('#qr-transparent').checked ? null : $('#qr-bg').value,
+  });
+
+  const drawQr = (geo, colors) => {
+    const want = Number($('#qr-size').value);
+    const cell = qrDesign.dot === 'square' && qrDesign.eye === 'square' ? Math.max(1, Math.floor(want / geo.total)) : want / geo.total;
+    const size = Math.round(cell * geo.total);
+    qrCanvas.width = size; qrCanvas.height = size;
+    const g = qrCanvas.getContext('2d');
+    g.clearRect(0, 0, size, size);
+    if (colors.bg) { g.fillStyle = colors.bg; g.fillRect(0, 0, size, size); }
+    g.setTransform(cell, 0, 0, cell, geo.quiet * cell, geo.quiet * cell);
+    let fill = colors.fg;
+    if (colors.fg2) { fill = g.createLinearGradient(0, 0, geo.n, geo.n); fill.addColorStop(0, colors.fg); fill.addColorStop(1, colors.fg2); }
+    g.fillStyle = fill;
+    g.fill(new Path2D(geo.mods));
+    if (geo.alignPath) g.fill(new Path2D(geo.alignPath), 'evenodd');
+    g.fillStyle = colors.eye;
+    g.fill(new Path2D(geo.eyeOuter), 'evenodd');
+    g.fill(new Path2D(geo.eyeInner));
+    if (geo.logo && qrDesign.logo) {
+      const { x, y, s } = geo.logo;
+      g.fillStyle = colors.bg || '#ffffff';
+      g.fill(new Path2D(rrect(x - 0.2, y - 0.2, s + 0.4, s + 0.4, 1)));
+      const img = qrDesign.logo.img;
+      const pad = s * 0.08;
+      const k = Math.min((s - pad * 2) / img.naturalWidth, (s - pad * 2) / img.naturalHeight);
+      const w = img.naturalWidth * k, h = img.naturalHeight * k;
+      g.drawImage(img, x + (s - w) / 2, y + (s - h) / 2, w, h);
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    return size;
+  };
+  const qrSvg = () => {
+    const geo = qrGeometry();
+    const c = qrColors();
+    const t = geo.total;
+    const fill = c.fg2 ? 'url(#qrg)' : c.fg;
+    let logo = '';
+    if (geo.logo && qrDesign.logo) {
+      const { x, y, s } = geo.logo;
+      const pad = s * 0.08;
+      logo = `<path d="${rrect(x - 0.2, y - 0.2, s + 0.4, s + 0.4, 1)}" fill="${c.bg || '#ffffff'}"/><image href="${qrDesign.logo.url}" x="${f2(x + pad)}" y="${f2(y + pad)}" width="${f2(s - pad * 2)}" height="${f2(s - pad * 2)}" preserveAspectRatio="xMidYMid meet"/>`;
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${t} ${t}"${qrDesign.dot === 'square' && qrDesign.eye === 'square' ? ' shape-rendering="crispEdges"' : ''}>`
+      + (c.fg2 ? `<defs><linearGradient id="qrg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c.fg}"/><stop offset="1" stop-color="${c.fg2}"/></linearGradient></defs>` : '')
+      + (c.bg ? `<rect width="${t}" height="${t}" fill="${c.bg}"/>` : '')
+      + `<g transform="translate(${geo.quiet} ${geo.quiet})"><path d="${geo.mods}" fill="${fill}"/>${geo.alignPath ? `<path d="${geo.alignPath}" fill="${fill}" fill-rule="evenodd"/>` : ''}<path d="${geo.eyeOuter}" fill="${c.eye}" fill-rule="evenodd"/><path d="${geo.eyeInner}" fill="${c.eye}"/>${logo}</g></svg>`;
+  };
+
+  /** 꾸민 QR 이 실제로 읽히는지 jsQR 로 확인 (휴대폰 카메라보다 엄격한 편) */
+  let scanToken = 0;
+  const qrScanCheck = async (text) => {
+    const my = ++scanToken;
+    const badge = $('#qr-scan');
+    badge.className = 'badge'; badge.textContent = '인식 확인 중…';
+    try {
+      await loadScript(qrRoot.dataset.jsqrSrc);
+      if (my !== scanToken) return;
+      // 투명 배경이면 흰 바탕에 올려 확인
+      const t = document.createElement('canvas');
+      t.width = qrCanvas.width; t.height = qrCanvas.height;
+      const tg = t.getContext('2d', { willReadFrequently: true });
+      tg.fillStyle = '#fff'; tg.fillRect(0, 0, t.width, t.height); tg.drawImage(qrCanvas, 0, 0);
+      const d = tg.getImageData(0, 0, t.width, t.height);
+      const r = window.jsQR(d.data, t.width, t.height, { inversionAttempts: 'attemptBoth' });
+      if (my !== scanToken) return;
+      const ok = r && r.data === text;
+      badge.className = `badge ${ok ? 'ok' : 'bad'}`;
+      badge.textContent = ok ? '인식 확인됨' : '인식이 어려울 수 있어요 · 색 대비를 높이거나 로고를 줄여 보세요';
+    } catch { badge.className = 'badge'; badge.textContent = ''; }
+  };
+
   const qrMake = async () => {
     const text = $('#qr-text').value;
     const btns = ['#qr-copy', '#qr-svg', '#qr-png'].map((x) => $(x));
     const info = $('#qr-info');
     qrMatrix = null;
     btns.forEach((b) => (b.disabled = true));
+    $('#qr-scan').textContent = ''; $('#qr-scan').className = 'badge';
     if (!text) {
       qrCanvas.hidden = true; $('#qr-empty').hidden = false; info.textContent = '';
       return;
     }
     const qrcode = await qrLib();
+    // 로고를 넣으면 가려지는 부분을 복원할 수 있게 오류 복원을 최고(H)로
+    const ecl = qrDesign.logo ? 'H' : $('#qr-ecl').value;
+    $('#qr-ecl').disabled = !!qrDesign.logo;
     let qr;
     try {
-      qr = qrcode(0, $('#qr-ecl').value);
+      qr = qrcode(0, ecl);
       qr.addData(text, 'Byte');
       qr.make();
     } catch {
@@ -937,37 +1100,73 @@
     }
     const n = qr.getModuleCount();
     qrMatrix = { n, dark: (r, c) => qr.isDark(r, c) };
-    const want = Number($('#qr-size').value);
-    const cell = Math.max(1, Math.floor(want / (n + QUIET * 2)));
-    const size = cell * (n + QUIET * 2);
-    qrCanvas.width = size; qrCanvas.height = size;
-    const g = qrCanvas.getContext('2d');
-    g.fillStyle = $('#qr-bg').value; g.fillRect(0, 0, size, size);
-    g.fillStyle = $('#qr-fg').value;
-    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect((c + QUIET) * cell, (r + QUIET) * cell, cell, cell);
+    const size = drawQr(qrGeometry(), qrColors());
     qrCanvas.hidden = false; $('#qr-empty').hidden = true;
     $('#qr-empty').textContent = '내용을 입력하면 QR 코드가 나타납니다';
-    info.textContent = `${n}×${n} 모듈 · ${size}×${size}px · ${U.fmtBytes(enc.encode(text).length)}`;
+    info.textContent = `${n}×${n} 모듈 · ${size}×${size}px · ${U.fmtBytes(enc.encode(text).length)}${qrDesign.logo ? ' · 로고 때문에 오류 복원 최고(H)' : ''}`;
     btns.forEach((b) => (b.disabled = false));
+    clearTimeout(qrMake.scanTimer);
+    qrMake.scanTimer = setTimeout(() => qrScanCheck(text), 250);
   };
-  const qrSvg = () => {
-    const { n, dark } = qrMatrix;
-    let d = '';
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) {
-        if (!dark(r, c)) continue;
-        let w = 1;
-        while (c + w < n && dark(r, c + w)) w++;
-        d += `M${c + QUIET} ${r + QUIET}h${w}v1h-${w}z`;
-        c += w - 1;
-      }
-    }
-    const t = n + QUIET * 2;
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${t} ${t}" shape-rendering="crispEdges"><rect width="${t}" height="${t}" fill="${$('#qr-bg').value}"/><path d="${d}" fill="${$('#qr-fg').value}"/></svg>`;
+
+  // 빠른 스타일
+  const QR_PRESETS = {
+    basic: { dot: 'square', eye: 'square', fg: '#000000', grad: false, eyeColor: '#000000', bg: '#ffffff' },
+    soft: { dot: 'rounded', eye: 'rounded', fg: '#2f6bff', grad: false, eyeColor: '#1f3f99', bg: '#ffffff' },
+    dots: { dot: 'dot', eye: 'circle', fg: '#8e4ec6', grad: true, fg2: '#2f6bff', eyeColor: '#5b2a86', bg: '#ffffff' },
+    mint: { dot: 'rounded', eye: 'circle', fg: '#0f7b6c', grad: true, fg2: '#12a594', eyeColor: '#0b5a4f', bg: '#f3fbf9' },
+    diamond: { dot: 'diamond', eye: 'rounded', fg: '#e5484d', grad: true, fg2: '#e08a00', eyeColor: '#b4232a', bg: '#ffffff' },
   };
+  U.$$('#qr-presets [data-preset]').forEach((b) => b.addEventListener('click', () => {
+    const p = QR_PRESETS[b.dataset.preset];
+    qrDesign.dot = p.dot; qrDesign.eye = p.eye;
+    U.$$('#qr-dot button').forEach((x) => x.classList.toggle('active', x.dataset.v === p.dot));
+    U.$$('#qr-eye button').forEach((x) => x.classList.toggle('active', x.dataset.v === p.eye));
+    $('#qr-fg').value = p.fg; $('#qr-grad').checked = !!p.grad; $('#qr-fg2').value = p.fg2 || '#2f6bff';
+    $('#qr-eye-color').value = p.eyeColor; $('#qr-bg').value = p.bg; $('#qr-transparent').checked = false;
+    $('#qr-fg2').disabled = !p.grad;
+    qrMake();
+  }));
+  // 앞쪽 색을 바꾸면 눈 색도 같이 (따로 바꾼 적이 없을 때)
+  let eyeTouched = false;
+  $('#qr-eye-color').addEventListener('input', () => { eyeTouched = true; });
+  $('#qr-fg').addEventListener('input', () => { if (!eyeTouched) $('#qr-eye-color').value = $('#qr-fg').value; });
+  $('#qr-grad').addEventListener('change', () => { $('#qr-fg2').disabled = !$('#qr-grad').checked; });
+  $('#qr-margin').addEventListener('input', () => { $('#qr-margin-val').textContent = $('#qr-margin').value; });
+  $('#qr-logo-size').addEventListener('input', () => { $('#qr-logo-size-val').textContent = `${$('#qr-logo-size').value}%`; });
+
+  // 로고
+  const logoInput = $('#qr-logo-file');
+  $('#qr-logo-pick').addEventListener('click', () => logoInput.click());
+  logoInput.addEventListener('change', async () => {
+    const file = logoInput.files?.[0];
+    logoInput.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { U.toast('이미지 파일을 고르세요', 'error'); return; }
+    try {
+      const url = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(file); });
+      const img = await U.loadImage(file);
+      if (!qrDesign.logo) { qrDesign.prevEcl = $('#qr-ecl').value; $('#qr-ecl').value = 'H'; }
+      qrDesign.logo = { img, url };
+      $('#qr-logo-name').textContent = file.name;
+      $('#qr-logo-clear').hidden = false;
+      $('#qr-logo-size-row').hidden = false;
+      qrMake();
+    } catch { U.toast('이미지를 열 수 없습니다', 'error'); }
+  });
+  $('#qr-logo-clear').addEventListener('click', () => {
+    qrDesign.logo = null;
+    if (qrDesign.prevEcl) $('#qr-ecl').value = qrDesign.prevEcl;
+    $('#qr-logo-name').textContent = '없음';
+    $('#qr-logo-clear').hidden = true;
+    $('#qr-logo-size-row').hidden = true;
+    qrMake();
+  });
+
   let qrTimer;
   $('#qr-text').addEventListener('input', () => { clearTimeout(qrTimer); qrTimer = setTimeout(() => qrMake().catch((e) => U.toast(e.userMessage || '만들지 못했습니다', 'error')), 120); });
-  ['#qr-ecl', '#qr-size', '#qr-fg', '#qr-bg'].forEach((x) => $(x).addEventListener('input', () => qrMake()));
+  ['#qr-ecl', '#qr-size', '#qr-fg', '#qr-fg2', '#qr-grad', '#qr-eye-color', '#qr-bg', '#qr-transparent', '#qr-margin', '#qr-logo-size']
+    .forEach((x) => $(x).addEventListener('input', () => qrMake()));
   $('#qr-png').addEventListener('click', async () => U.download(await U.canvasToBlob(qrCanvas, 'image/png'), 'qrcode.png'));
   $('#qr-svg').addEventListener('click', () => U.download(qrSvg(), 'qrcode.svg', 'image/svg+xml'));
   $('#qr-copy').addEventListener('click', async () => {

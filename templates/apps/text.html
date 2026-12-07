@@ -92,11 +92,6 @@
         <option value="1024">1024px</option>
       </select>
     </div>
-    <div class="tb-group" data-qr-make>
-      <label class="tb-label" for="qr-fg">색</label>
-      <input class="input color-in" type="color" id="qr-fg" value="#000000" aria-label="QR 색">
-      <input class="input color-in" type="color" id="qr-bg" value="#ffffff" aria-label="배경색">
-    </div>
     <span class="spacer"></span>
     <div class="tb-group" data-qr-make>
       <button type="button" class="btn btn-sm" id="qr-copy" disabled><span data-icon="copy"></span>복사</button>
@@ -392,10 +387,75 @@
         <textarea class="textarea" id="qr-text" placeholder="https://utility.akotis.kr 처럼 주소나 아무 텍스트를 입력하세요" spellcheck="false"></textarea>
       </div>
       <p class="hint" id="qr-info"></p>
+      <hr class="divider">
+      <div class="qr-design">
+        <div class="field">
+          <span class="field-label">빠른 스타일</span>
+          <div class="qr-presets" id="qr-presets">
+            <button type="button" data-preset="basic">기본</button>
+            <button type="button" data-preset="soft">둥근 파랑</button>
+            <button type="button" data-preset="dots">도트 보라</button>
+            <button type="button" data-preset="mint">민트</button>
+            <button type="button" data-preset="diamond">다이아</button>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <span class="field-label">점 모양</span>
+            <div class="seg" id="qr-dot">
+              <button type="button" class="active" data-v="square">네모</button>
+              <button type="button" data-v="rounded">둥근 네모</button>
+              <button type="button" data-v="dot">동그라미</button>
+              <button type="button" data-v="diamond">마름모</button>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">모서리 눈 모양</span>
+            <div class="seg" id="qr-eye">
+              <button type="button" class="active" data-v="square">네모</button>
+              <button type="button" data-v="rounded">둥근</button>
+              <button type="button" data-v="circle">원</button>
+            </div>
+          </div>
+        </div>
+        <div class="field">
+          <span class="field-label">색</span>
+          <div class="qr-colors">
+            <label class="qr-color">점 <input class="input color-in" type="color" id="qr-fg" value="#000000"></label>
+            <label class="check"><input type="checkbox" id="qr-grad"> 그라데이션</label>
+            <input class="input color-in" type="color" id="qr-fg2" value="#2f6bff" disabled aria-label="그라데이션 끝 색">
+            <label class="qr-color">눈 <input class="input color-in" type="color" id="qr-eye-color" value="#000000"></label>
+            <label class="qr-color">배경 <input class="input color-in" type="color" id="qr-bg" value="#ffffff"></label>
+            <label class="check"><input type="checkbox" id="qr-transparent"> 투명 배경</label>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <span class="field-label">가운데 로고</span>
+            <div class="cluster">
+              <button type="button" class="btn btn-sm" id="qr-logo-pick"><span data-icon="image"></span>이미지 선택</button>
+              <span class="small faint" id="qr-logo-name">없음</span>
+              <button type="button" class="btn btn-sm btn-ghost" id="qr-logo-clear" hidden>빼기</button>
+              <input type="file" id="qr-logo-file" accept="image/*" hidden>
+            </div>
+          </div>
+          <div class="field" id="qr-logo-size-row" hidden>
+            <label for="qr-logo-size">로고 크기 <strong id="qr-logo-size-val">22%</strong></label>
+            <input type="range" id="qr-logo-size" min="12" max="30" value="22">
+          </div>
+        </div>
+        <div class="field">
+          <label for="qr-margin">바깥 여백 <strong id="qr-margin-val">4</strong>칸</label>
+          <input type="range" id="qr-margin" min="0" max="8" value="4">
+        </div>
+      </div>
     </section>
     <section class="panel qr-preview">
-      <canvas id="qr-canvas" hidden></canvas>
-      <div class="empty" id="qr-empty">내용을 입력하면 QR 코드가 나타납니다</div>
+      <div class="qr-out">
+        <canvas id="qr-canvas" hidden></canvas>
+        <div class="empty" id="qr-empty">내용을 입력하면 QR 코드가 나타납니다</div>
+        <span class="badge" id="qr-scan"></span>
+      </div>
     </section>
   </div>
   <div class="grid-2" id="qr-read" hidden>
