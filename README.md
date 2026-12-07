@@ -2,15 +2,18 @@
 
 `https://utility.akotis.kr` 에 올릴 간단한 도구 모음 사이트입니다.
 
-홈 화면의 큰 버튼 4개가 각각 하나의 페이지(앱)이고, 페이지 안에서는 상단 탭·도구 막대로 기능을 고릅니다.
-세부 기능은 주소 뒤 `#id` 로 바로 열 수 있습니다 (예: `/text#openssl`, `/pdf#split`).
+홈 화면의 큰 버튼 하나가 하나의 페이지(앱)이고, 페이지 안에서는 상단 탭·도구 막대로 기능을 고릅니다.
+세부 기능은 주소 뒤 `#id` 로 바로 열 수 있습니다 (예: `/text#openssl`, `/pdf#convert`).
+오래 걸리는 작업은 화면 오른쪽 아래 진행 카드(`U.progress`)로 진행률을 보여 주며, 그동안 화면은 계속 쓸 수 있습니다.
 
 | 페이지 | 기능 |
 |---|---|
-| `/pdf` PDF 편집 | 왼쪽 파일 목록 + 큰 미리보기, 여러 PDF 병합 · 분할 · 페이지 추출 · 회전 · 삭제 · 순서 변경, PDF → 이미지, 이미지 → PDF, 암호 풀기 · 걸기(AES-256) |
+| `/pdf` PDF 편집 | 왼쪽 파일 목록 + 큰 미리보기, 여러 PDF 병합 · 분할 · 페이지 추출 · 회전 · 삭제 · 순서 변경, PDF → 이미지, 이미지 → PDF, 암호 풀기 · 걸기(AES-256), PDF → DOCX · HWPX(글자·이미지 추출) |
 | `/image` 이미지 편집 | 자르기 · 합치기 · 텍스트 · 펜 · 도형 · 모자이크(흐림 · 채우기), 클립보드 복사, 저장할 때 용량 줄이기와 형식 변환(PNG · JPG · WebP · ICO · BMP) |
 | `/calc` 계산기 | 퍼센트, 할인율 |
-| `/text` 텍스트 | 글자 수, JSON 보기, Base64, 해시(MD5/SHA, HMAC, 길이 조절), bcrypt(.htpasswd), 난수(숫자 · 문자열 · UUID), OpenSSL rand(`-hex` / `-base64`), QR 코드 만들기 · 읽기 |
+| `/text` 텍스트 | 글자 수, 특수문자, JSON 보기, Base64, 해시(MD5/SHA, HMAC, 길이 조절), bcrypt(.htpasswd), 난수(숫자 · 문자열 · UUID), OpenSSL rand(`-hex` / `-base64`), QR 코드 만들기(모양·색·로고) · 읽기 |
+| `/fun` 사다리 · 뽑기 | 사다리타기, 돌림판, 제비뽑기, 팀 나누기 (입력 목록은 이 브라우저의 localStorage 에 저장 가능) |
+| `/test` 접속 환경 테스트 | 기기·브라우저·화면 정보, 접속 IP, 핑 · 다운로드 · 업로드 속도 |
 
 난수와 OpenSSL 값은 페이지를 열 때마다 브라우저의 `crypto.getRandomValues` 로 새로 만들어집니다.
 서버가 값을 만들거나 내려주지 않으므로 접속할 때마다, 사람마다 다른 값이 나옵니다.
@@ -18,24 +21,33 @@
 ## 저장하지 않는 구조
 
 모든 도구는 **브라우저 안(JavaScript)** 에서만 처리합니다.
-서버(Python)는 HTML/CSS/JS 정적 파일만 내려주고, **파일 업로드나 입력값을 받는 API 자체가 없습니다** (GET 전용).
-파일이 네트워크를 타지 않으니 서버 디스크·메모리·로그 어디에도 남지 않고, 대용량 파일도 서버 부하가 없습니다.
+서버(Python)는 HTML/CSS/JS 정적 파일을 내려주고, **파일이나 입력값을 받아 처리·저장하는 API 가 없습니다.**
+예외는 `/test` 페이지용 작은 API(`app/api.py`)뿐이며, 이것도 아무것도 저장하지 않습니다.
 
-- PDF 처리·암호: [@cantoo/pdf-lib](https://github.com/cantoo-scribe/pdf-lib) 2.11.1 (pdf-lib 개량판), 미리보기/이미지 변환: [pdf.js](https://github.com/mozilla/pdf.js) 3.11.174, ZIP: [JSZip](https://github.com/Stuk/jszip) 3.10.1
+| 경로 | 용도 |
+|---|---|
+| `GET /api/ip` | 접속한 IP 와 서버가 받은 User-Agent 를 돌려줌 |
+| `GET /api/ping` | 응답 속도 측정 (빈 응답) |
+| `GET /api/speed/down?bytes=N` | 다운로드 속도 측정용 무작위 데이터 (최대 25MB) |
+| `POST /api/speed/up` | 업로드 속도 측정. 받은 바이트 수만 세고 내용은 바로 버림 (최대 16MB) |
+
+- PDF 처리·암호: [@cantoo/pdf-lib](https://github.com/cantoo-scribe/pdf-lib) 2.11.1 (pdf-lib 개량판), 미리보기/이미지 변환/글자 추출: [pdf.js](https://github.com/mozilla/pdf.js) 6.5.438 (legacy 빌드, ES 모듈), ZIP·DOCX·HWPX 묶기: [JSZip](https://github.com/Stuk/jszip) 3.10.1
 - QR: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4 (만들기), [jsQR](https://github.com/cozmo/jsQR) 1.4.0 (읽기), bcrypt: [bcryptjs](https://github.com/dcodeIO/bcrypt.js) 3.0.3 (웹 워커에서 실행)
-- 위 라이브러리는 `static/vendor/` 에 들어 있어 CDN 없이 동작합니다 (라이선스: `static/vendor/licenses/`).
-- CSP 를 `script-src 'self'` 로 걸어 외부 스크립트가 끼어들 수 없게 했습니다.
+- 위 라이브러리는 `static/vendor/` 에 들어 있어 CDN 없이 동작합니다 (라이선스: `static/vendor/licenses/`, pdf.js 는 `static/vendor/pdfjs-6.5.438/`).
 
 ## 보안 메모 (공개 운영)
 
-- **사용자끼리 데이터가 섞일 수 없는 구조**: 서버에 저장소·세션·업로드 API 가 없고(GET 전용, 그 외 메서드는 405),
-  앱 코드에는 `fetch`/`XHR`/`localStorage`/쿠키 같은 전송·저장 코드가 없습니다. CSP `connect-src 'self'` 로 외부 전송도 막혀 있습니다.
-- **난수·비밀 값**: 난수, OpenSSL rand, bcrypt 솔트는 각 브라우저의 `crypto.getRandomValues` 로 만듭니다. 서버는 값을 모릅니다.
-- **응답 헤더**: CSP(`script-src 'self'`, 인라인 스크립트·eval 불가), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`,
-  `Permissions-Policy`, `Cross-Origin-Opener-Policy`/`Cross-Origin-Resource-Policy: same-origin`, 서버 이름 헤더 숨김. HSTS 는 nginx 에서.
-- **nginx**: GET/HEAD 외 요청 거절, IP 당 요청 속도 제한(`limit_req`), 요청 본문 1MB 제한, `server_tokens off`.
-- **pdf.js 3.11.174**: 악성 PDF 로 스크립트를 실행하는 취약점(CVE-2024-4367)이 알려진 버전이지만,
-  `isEvalSupported: false` 와 CSP(eval 금지) 두 겹으로 막혀 있습니다. 여유가 될 때 pdf.js 4.x 이상으로 올리는 것을 권장합니다.
+- **사용자끼리 데이터가 섞일 수 없는 구조**: 서버에 저장소·세션·로그인이 없고, 파일·입력값을 받는 API 가 없습니다.
+  앱 코드가 서버로 보내는 요청은 `/test` 의 IP 확인·속도 측정뿐이고, CSP `connect-src 'self'` 로 다른 곳으로의 전송은 막혀 있습니다.
+  쿠키는 쓰지 않으며, `localStorage` 는 `/fun` 에서 사용자가 저장한 목록을 그 브라우저에만 남길 때만 씁니다.
+- **난수·비밀 값**: 난수, OpenSSL rand, bcrypt 솔트, 사다리·뽑기는 각 브라우저의 `crypto.getRandomValues` 로 만듭니다. 서버는 값을 모릅니다.
+- **응답 헤더**: CSP(`script-src 'self' 'wasm-unsafe-eval'` — 인라인 스크립트·자바스크립트 eval 불가, pdf.js 이미지 디코더용 WebAssembly 만 허용),
+  `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`/`Cross-Origin-Resource-Policy: same-origin`,
+  서버 이름 헤더 숨김. HSTS 는 nginx 에서.
+- **nginx**: 일반 경로는 GET/HEAD 만 허용, IP 당 요청 속도 제한(`limit_req`), 요청 본문 1MB 제한, `server_tokens off`.
+  속도 측정 경로는 따로 더 엄격하게 제한(IP 당 초당 2회, 업로드 본문 16MB).
+- **pdf.js 6.5.438**: 악성 PDF 로 스크립트를 실행하던 취약점(CVE-2024-4367, 4.2.67 에서 수정)의 원인 코드(eval 경로)가 아예 없는 버전입니다.
+  내장 스크립트 실행(`enableScripting`)도 끕니다.
 - **운영 시 할 일**: `pip install -U -r requirements.txt` 로 서버 패키지를 가끔 올리고, Ubuntu 보안 업데이트를 켜 두세요.
   사이트 JS 가 바뀌면 사용자 브라우저가 그 코드를 그대로 실행하므로, 서버 계정(SSH)과 배포 경로(/opt/utility) 권한 관리가 가장 중요합니다.
 
@@ -44,17 +56,19 @@
 ```
 app/
   main.py        # FastAPI 앱: 라우팅, 보안 헤더, 템플릿 렌더
+  api.py         # 접속 환경 테스트용 API (/api/ip, /api/ping, /api/speed/*)
   tools.py       # 앱(페이지) 목록 — 새 페이지는 여기에 등록
 templates/
   base.html, index.html, app_base.html, 404.html, _macros.html
-  apps/<id>.html # 페이지별 화면 (pdf, image, calc, text)
+  apps/<id>.html # 페이지별 화면 (pdf, image, calc, text, fun, test)
 static/
   css/style.css      # 공통 스타일 (도구 막대 .toolbar/.tabs, 모달 등)
-  css/apps/<id>.css  # 페이지 전용 스타일 (pdf, image)
-  js/common.js       # 공통 헬퍼 (window.U): 탭, 모달, 드롭존, 다운로드, 토스트, 페이지 범위 파싱 등
+  css/apps/<id>.css  # 페이지 전용 스타일
+  js/common.js       # 공통 헬퍼 (window.U): 탭, 모달, 진행 카드, 드롭존, 다운로드, 토스트, PDF 열기 등
+  js/pdfjs-loader.mjs # pdf.js(ES 모듈)를 불러와 window.pdfjsLib 으로 노출
   js/apps/<id>.js    # 페이지별 로직
   js/workers/         # 웹 워커 (bcrypt)
-  vendor/            # pdf-lib(@cantoo), pdf.js, jszip, qrcode-generator, jsQR, bcryptjs
+  vendor/            # pdf-lib(@cantoo), pdfjs-6.5.438/, jszip, qrcode-generator, jsQR, bcryptjs
 deploy/
   utility.service       # systemd 유닛
   nginx-utility.conf    # nginx 리버스 프록시 예시
