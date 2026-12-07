@@ -6,6 +6,7 @@
   <div class="toolbar-row">
     <div class="tabs" id="text-tabs">
       <button class="tab" data-tab="count"><span data-icon="type"></span>글자 수</button>
+      <button class="tab" data-tab="symbols"><span data-icon="asterisk"></span>특수문자</button>
       <button class="tab" data-tab="json"><span data-icon="braces"></span>JSON</button>
       <button class="tab" data-tab="base64"><span data-icon="binary"></span>Base64</button>
       <button class="tab" data-tab="hash"><span data-icon="hash"></span>해시</button>
@@ -14,6 +15,16 @@
       <button class="tab" data-tab="openssl"><span data-icon="terminal"></span>OpenSSL rand</button>
       <button class="tab" data-tab="qr"><span data-icon="qr"></span>QR 코드</button>
     </div>
+  </div>
+
+  <!-- 특수문자: 모아 쓰기 -->
+  <div class="toolbar-row" data-panel="symbols">
+    <span class="tb-label">모아 쓰기</span>
+    <input class="input sym-bag" id="sym-bag" placeholder="누른 기호가 여기에도 차례로 모입니다" autocomplete="off" spellcheck="false" aria-label="모은 기호">
+    <button type="button" class="btn btn-sm" id="sym-bag-copy"><span data-icon="copy"></span>복사</button>
+    <button type="button" class="btn btn-sm btn-ghost" id="sym-bag-clear">비우기</button>
+    <span class="spacer"></span>
+    <div class="sym-jump" id="sym-jump" aria-label="분류로 이동"></div>
   </div>
 
   <!-- JSON 옵션 -->
@@ -178,6 +189,12 @@
     <button type="button" class="btn btn-sm btn-ghost" id="cnt-clear"><span data-icon="trash"></span>지우기</button>
     <span class="hint">줄바꿈은 공백으로 셉니다. 이모지·결합 문자는 보이는 글자 하나를 1자로 셉니다.</span>
   </div>
+</section>
+
+<!-- ================= 특수문자 ================= -->
+<section class="panel stack" data-panel="symbols">
+  <p class="hint">기호를 누르면 바로 복사됩니다. 마우스를 올리면 이름과 코드가 보입니다.</p>
+  <div id="sym-groups" class="sym-groups"></div>
 </section>
 
 <!-- ================= JSON ================= -->

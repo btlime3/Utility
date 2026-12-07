@@ -39,6 +39,7 @@
 
   U.registerIcons({
     braces: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
+    asterisk: '<path d="M12 6v12"/><path d="M17.196 9 6.804 15"/><path d="m6.804 9 10.392 6"/>',
     qr: '<rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>',
   });
   // 탭을 처음 열 때 필요한 준비 (아래에서 채움)
@@ -578,6 +579,80 @@
   cntText.addEventListener('input', () => { clearTimeout(cntTimer); cntTimer = setTimeout(cntUpdate, cntText.value.length > 200000 ? 150 : 0); });
   $('#cnt-clear').addEventListener('click', () => { cntText.value = ''; cntUpdate(); cntText.focus(); });
   cntUpdate();
+
+  /* ==========================================================
+     특수문자 (문서·계획서에서 자주 쓰는 기호)
+     ========================================================== */
+  const SYM_GROUPS = [
+    { id: 'often', short: '자주 쓰는', title: '자주 쓰는 기호', chars: '※ □ ■ ○ ● ◎ ◇ ◆ △ ▲ ▶ ▷ ☆ ★ · ㆍ ‧ ✓ ✔ ☑ ☐ ☒ ✗ ⊗ ① ② ③ → ⇒ ~ ∼' },
+    { id: 'list', short: '개조식', title: '개조식 · 목록 기호', hint: '계획서에서는 보통 □ → ○ → - → · 순서로 단계를 나눕니다',
+      chars: '□ ■ ○ ● ◎ ◦ • ‣ ∙ ▪ ▫ ◼ ◻ ◇ ◆ ◈ △ ▲ ▽ ▼ ▷ ▶ ◁ ◀ ▹ ▸ ► ➢ ➤ ❍ ❏ ❑ ❖ ☆ ★ ✱ ✲ ※ - – ―' },
+    { id: 'dot', short: '가운데점', title: '가운데 점 · 구분 기호', hint: "쉼표 대신 쓰는 가운데 점은 '·'(가운데점) 또는 'ㆍ'(아래아)를 많이 씁니다",
+      chars: '· ㆍ ‧ ∙ ・ • ⋅ ‥ … ／ ｜ ¦ ― — – ~ ～ ∼ 〃 ¨ ˚' },
+    { id: 'check', short: '체크', title: '체크 · 표시', chars: '✓ ✔ ☑ ☐ ☒ ✗ ✘ ✕ ✖ × ⊠ ⊗ ⊕ ⊙ ⊖ ⓧ ⓥ ○ ◎ △ ● ※ ⍻ ◯' },
+    { id: 'mark', short: '참고', title: '참고 · 강조', chars: '※ § ¶ † ‡ ‼ ⁂ ☞ ☜ ☛ ✎ ✐ ✍ ☎ ☏ ✉ ♨ ◐ ◑ ▣ ▤ ▥ ▦ ▧ ▨ ▩ ♠ ♣ ♥ ♦ ♤ ♧ ♡ ♢ ♪ ♬' },
+    { id: 'bracket', short: '괄호', title: '괄호 · 따옴표', chars: '「 」 『 』 〈 〉 《 》 【 】 〔 〕 ［ ］ ｛ ｝ （ ） ‘ ’ “ ” ‹ › « »' },
+    { id: 'number', short: '번호', title: '번호', chars: '① ② ③ ④ ⑤ ⑥ ⑦ ⑧ ⑨ ⑩ ⑪ ⑫ ⑬ ⑭ ⑮ ⑯ ⑰ ⑱ ⑲ ⑳ ⑴ ⑵ ⑶ ⑷ ⑸ ⑹ ⑺ ⑻ ⑼ ⑽ ❶ ❷ ❸ ❹ ❺ ❻ ❼ ❽ ❾ ❿ ㉠ ㉡ ㉢ ㉣ ㉤ ㉥ ㉦ ㉧ ㉨ ㉩ ㉪ ㉫ ㉬ ㉭ ㉮ ㉯ ㉰ ㉱ ㉲ ㉳ ㉴ ㉵ ㉶ ㉷ ㉸ ㉹ ㉺ ㉻ ㈀ ㈁ ㈂ ㈃ ㈄ ㈎ ㈏ ㈐ ㈑ ㈒ ⓐ ⓑ ⓒ ⓓ ⓔ ⓕ ⒜ ⒝ ⒞ ⒟ ⒠ ⒡ Ⓐ Ⓑ Ⓒ Ⓓ Ⓔ Ⓕ' },
+    { id: 'roman', short: '로마 숫자', title: '로마 숫자', chars: 'Ⅰ Ⅱ Ⅲ Ⅳ Ⅴ Ⅵ Ⅶ Ⅷ Ⅸ Ⅹ Ⅺ Ⅻ ⅰ ⅱ ⅲ ⅳ ⅴ ⅵ ⅶ ⅷ ⅸ ⅹ' },
+    { id: 'arrow', short: '화살표', title: '화살표', chars: '→ ← ↑ ↓ ↔ ↕ ⇒ ⇐ ⇔ ⇑ ⇓ ⟶ ⟹ ➔ ➜ ➝ ➞ ↗ ↘ ↙ ↖ ⤴ ⤵ ↺ ↻ ▸ ◂ ▴ ▾' },
+    { id: 'math', short: '수학', title: '수학 · 비교', chars: '± × ÷ ≠ ≒ ≈ ≡ ≤ ≥ ≦ ≧ ≪ ≫ ∞ ∴ ∵ √ ∑ ∏ ∫ ∂ ∇ ∈ ∋ ⊂ ⊃ ⊆ ⊇ ∪ ∩ ∧ ∨ ¬ ∀ ∃ ∅ ∝ ° ′ ″ ‰ ％' },
+    { id: 'unit', short: '단위', title: '단위', chars: '℃ ℉ Å ㎜ ㎝ ㎞ ㎡ ㎢ ㎥ ㎖ ㎗ ℓ ㎘ ㎎ ㎏ ㎾ ㎿ ㎐ ㎑ ㎒ ㎓ ㏄ ㏊ ㎈ ㎉ ㎳ ㎰ ㏈' },
+    { id: 'money', short: '통화', title: '통화 · 기타', chars: '₩ $ € ¥ £ ¢ ₿ № ㈜ ㈔ ㉿ ℡ ™ © ® ℗ ㏂ ㏘ ♂ ♀ ☀ ☁ ☂ ☃ ✈' },
+    { id: 'sup', short: '첨자·분수', title: '위 · 아래 첨자 · 분수', chars: '⁰ ¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ⁺ ⁻ ⁼ ⁽ ⁾ ⁿ ₀ ₁ ₂ ₃ ₄ ₅ ₆ ₇ ₈ ₉ ₊ ₋ ½ ⅓ ⅔ ¼ ¾ ⅛ ⅜ ⅝ ⅞' },
+    { id: 'line', short: '선·표', title: '선 · 표 그리기', chars: '─ │ ┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼ ━ ┃ ┏ ┓ ┗ ┛ ┣ ┫ ┳ ┻ ╋ ═ ║ ╔ ╗ ╚ ╝ ╠ ╣ ╦ ╩ ╬ ░ ▒ ▓ █' },
+  ];
+  // 헷갈리기 쉬운 기호 이름 (마우스를 올리면 표시)
+  const SYM_NAMES = {
+    '※': '참고표 (당구장 표시)', '·': '가운데점', 'ㆍ': '아래아 (가운데점처럼 사용)', '‧': '하이픈 점', '∙': '불릿 연산자', '・': '가타카나 가운데점',
+    '•': '글머리 점', '◦': '흰 글머리 점', '□': '흰 사각형', '■': '검은 사각형', '○': '흰 원', '●': '검은 원', '◎': '겹원 (이중 원)',
+    '◇': '흰 마름모', '◆': '검은 마름모', '☑': '체크된 상자', '☐': '빈 상자', '☒': 'X 표시 상자', '✓': '체크', '✔': '굵은 체크',
+    '✗': 'X 표시', '⊗': '원 안의 곱하기', '⊠': '상자 안의 곱하기', '×': '곱하기', '―': '가로 막대', '—': '엠 대시', '–': '엔 대시',
+    '∼': '물결 (틸데 연산자)', '~': '물결', '～': '전각 물결', '…': '말줄임표', '‥': '두 점 줄임표', '〃': '같음 표시', '§': '절 표시', '¶': '단락 표시',
+    '≒': '거의 같음', '∴': '그러므로', '∵': '왜냐하면', '℃': '섭씨', '㈜': '주식회사', '№': '번호',
+  };
+  const symGroupsEl = $('#sym-groups');
+  const symBag = $('#sym-bag');
+  SYM_GROUPS.forEach((g) => {
+    const sec = document.createElement('section');
+    sec.className = 'sym-group';
+    sec.id = `sym-${g.id}`;
+    const h = document.createElement('h3');
+    h.textContent = g.title;
+    if (g.hint) h.append(Object.assign(document.createElement('span'), { className: 'hint', textContent: g.hint }));
+    const grid = document.createElement('div');
+    grid.className = 'sym-grid';
+    g.chars.split(' ').filter(Boolean).forEach((ch) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sym';
+      b.textContent = ch;
+      const code = [...ch].map((c) => `U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`).join(' ');
+      b.title = `${SYM_NAMES[ch] ? `${SYM_NAMES[ch]} · ` : ''}${code}`;
+      b.setAttribute('aria-label', `${ch} ${SYM_NAMES[ch] || ''} 복사`);
+      grid.appendChild(b);
+    });
+    sec.append(h, grid);
+    symGroupsEl.appendChild(sec);
+    const jump = document.createElement('button');
+    jump.type = 'button';
+    jump.textContent = g.short || g.title;
+    jump.addEventListener('click', () => sec.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }));
+    $('#sym-jump').appendChild(jump);
+  });
+  symGroupsEl.addEventListener('click', async (e) => {
+    const b = e.target.closest('.sym');
+    if (!b) return;
+    const ch = b.textContent;
+    try { await navigator.clipboard.writeText(ch); } catch { U.copy(ch, `${ch} 복사했습니다`); }
+    symBag.value += ch;
+    b.classList.remove('copied');
+    void b.offsetWidth; // 애니메이션 다시 시작
+    b.classList.add('copied');
+    clearTimeout(b._t);
+    b._t = setTimeout(() => b.classList.remove('copied'), 900);
+  });
+  $('#sym-bag-copy').addEventListener('click', () => (symBag.value ? U.copy(symBag.value) : U.toast('모은 기호가 없습니다')));
+  $('#sym-bag-clear').addEventListener('click', () => { symBag.value = ''; });
 
   /* ==========================================================
      JSON 보기

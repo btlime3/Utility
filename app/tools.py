@@ -102,9 +102,10 @@ APPS: list[App] = [
     ),
     App(
         "text", "텍스트", "텍스트",
-        "글자 수, JSON 정리, Base64, 해시·bcrypt, 난수, QR 코드를 한 곳에서.",
+        "글자 수, 특수문자, JSON 정리, Base64, 해시·bcrypt, 난수, QR 코드를 한 곳에서.",
         (
             Feature("count", "글자 수"),
+            Feature("symbols", "특수문자"),
             Feature("json", "JSON 보기"),
             Feature("base64", "Base64"),
             Feature("hash", "해시"),
