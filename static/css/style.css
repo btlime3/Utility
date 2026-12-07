@@ -403,3 +403,46 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .toast.error { background: var(--danger); color: #fff; }
 .toast.ok { background: var(--ok); color: #fff; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* ---------- 진행 표시 (U.progress) ---------- */
+.progress-host {
+  position: fixed; right: 20px; bottom: 20px; z-index: 90; display: flex; flex-direction: column; gap: 10px;
+  width: min(340px, calc(100vw - 40px)); pointer-events: none;
+}
+.progress-card {
+  pointer-events: auto; padding: 12px 14px 13px; border-radius: 14px;
+  background: rgba(255, 255, 255, .96); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  border: 1px solid var(--border); box-shadow: 0 2px 6px rgba(0,0,0,.04), 0 14px 36px rgba(24, 24, 27, .12);
+  animation: progress-in .28s cubic-bezier(.2, .8, .2, 1);
+}
+.progress-card.leaving { animation: progress-out .3s ease forwards; }
+.progress-top { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 650; }
+.progress-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.progress-pct { margin-left: auto; font-size: 12.5px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.progress-spin {
+  width: 14px; height: 14px; flex-shrink: 0; border-radius: 50%;
+  border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: spin .8s linear infinite;
+}
+.progress-card.done .progress-spin { border: 0; background: var(--ok); animation: none; position: relative; }
+.progress-card.done .progress-spin::after { content: ""; position: absolute; left: 4.5px; top: 2.5px; width: 3px; height: 6px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.progress-card.fail .progress-spin { border: 0; background: var(--danger); animation: none; }
+.progress-label { margin: 3px 0 9px; font-size: 12.5px; color: var(--text-3); min-height: 1.2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.progress-track { position: relative; height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.progress-fill {
+  position: relative; height: 100%; width: 0; border-radius: inherit; overflow: hidden;
+  background: linear-gradient(90deg, #2f6bff, #12a594); transition: width .35s cubic-bezier(.2, .8, .2, 1);
+}
+.progress-fill::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .55), transparent);
+  transform: translateX(-100%); animation: progress-shine 1.3s ease-in-out infinite;
+}
+.progress-card.indeterminate .progress-fill { width: 38% !important; animation: progress-indet 1.25s ease-in-out infinite; }
+.progress-card.done .progress-fill { background: var(--ok); }
+.progress-card.done .progress-fill::after, .progress-card.fail .progress-fill::after { display: none; }
+.progress-card.fail .progress-fill { background: var(--danger); width: 100% !important; }
+@keyframes progress-in { from { opacity: 0; transform: translateY(12px) scale(.97); } }
+@keyframes progress-out { to { opacity: 0; transform: translateY(8px) scale(.98); } }
+@keyframes progress-shine { to { transform: translateX(100%); } }
+@keyframes progress-indet { from { transform: translateX(-110%); } to { transform: translateX(280%); } }
+@media (max-width: 640px) { .progress-host { right: 12px; left: 12px; bottom: 12px; width: auto; } }

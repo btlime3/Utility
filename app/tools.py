@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 # 프런트엔드 라이브러리 (static/vendor 에 포함되어 있음)
 VENDOR_SCRIPTS: dict[str, list[str]] = {
     "pdf-lib": ["vendor/pdf-lib.min.js"],
-    "pdfjs": ["vendor/pdf.min.js"],
+    "pdfjs": ["js/pdfjs-loader.mjs"],  # pdf.js 6 (ES 모듈) → window.pdfjsLib
     "jszip": ["vendor/jszip.min.js"],
 }
 # 텍스트 페이지의 vendor/qrcode.js · vendor/jsQR.js 는 QR 탭을 열 때 불러오고,
@@ -112,6 +112,30 @@ APPS: list[App] = [
             Feature("random", "난수"),
             Feature("openssl", "OpenSSL rand"),
             Feature("qr", "QR 코드"),
+        ),
+        css=True,
+    ),
+]
+
+APPS += [
+    App(
+        "fun", "사다리 · 뽑기", "사다리 · 뽑기",
+        "사다리타기, 돌림판, 제비뽑기로 순서나 당첨자를 재미있게 정합니다.",
+        (
+            Feature("ladder", "사다리타기"),
+            Feature("roulette", "돌림판"),
+            Feature("draw", "제비뽑기"),
+            Feature("team", "팀 나누기"),
+        ),
+        wide=True, css=True,
+    ),
+    App(
+        "test", "테스트", "접속 환경 테스트",
+        "지금 접속한 기기 정보, IP 주소, 인터넷 속도를 확인합니다.",
+        (
+            Feature("device", "기기 정보"),
+            Feature("network", "IP · 연결"),
+            Feature("speed", "인터넷 속도"),
         ),
         css=True,
     ),

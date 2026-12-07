@@ -152,6 +152,92 @@
     setTimeout(() => t.remove(), ms);
   };
 
+  /* ---------- 진행 표시 (화면을 막지 않는 오른쪽 아래 카드) ---------- */
+  let progressHost;
+  /**
+   * const p = U.progress('PDF 병합');  p.set(0.4, '3/8쪽');  p.done('완료');  /  p.fail('실패');
+   * fraction 을 null 로 주면 '진행 중'(길이 모름) 애니메이션.
+   */
+  U.progress = (title, { label = '', fraction = null } = {}) => {
+    if (!progressHost) {
+      progressHost = document.createElement('div');
+      progressHost.className = 'progress-host';
+      progressHost.setAttribute('aria-live', 'polite');
+      document.body.appendChild(progressHost);
+    }
+    const card = document.createElement('div');
+    card.className = 'progress-card';
+    card.setAttribute('role', 'progressbar');
+    card.setAttribute('aria-valuemin', '0');
+    card.setAttribute('aria-valuemax', '100');
+    card.innerHTML = `<div class="progress-top"><span class="progress-spin" aria-hidden="true"></span><span class="progress-title"></span><span class="progress-pct"></span></div>
+      <div class="progress-label"></div><div class="progress-track"><div class="progress-fill"></div></div>`;
+    U.$('.progress-title', card).textContent = title;
+    card.setAttribute('aria-label', title);
+    progressHost.appendChild(card);
+    const fill = U.$('.progress-fill', card);
+    const pct = U.$('.progress-pct', card);
+    const lab = U.$('.progress-label', card);
+    let closed = false;
+    const api = {
+      el: card,
+      set(f, text) {
+        if (closed) return api;
+        if (text != null) lab.textContent = text;
+        if (f == null || !Number.isFinite(f)) {
+          card.classList.add('indeterminate');
+          pct.textContent = '';
+          card.removeAttribute('aria-valuenow');
+        } else {
+          const v = Math.max(0, Math.min(1, f));
+          card.classList.remove('indeterminate');
+          fill.style.width = `${(v * 100).toFixed(1)}%`;
+          pct.textContent = `${Math.round(v * 100)}%`;
+          card.setAttribute('aria-valuenow', String(Math.round(v * 100)));
+        }
+        return api;
+      },
+      label(text) { lab.textContent = text; return api; },
+      done(text = '완료') { return finish('done', text, 1400); },
+      fail(text = '실패했습니다') { return finish('fail', text, 3200); },
+      close() { return finish('', null, 0); },
+    };
+    function finish(kind, text, ms) {
+      if (closed) return api;
+      closed = true;
+      if (kind) {
+        card.classList.remove('indeterminate');
+        card.classList.add(kind);
+        if (kind === 'done') { fill.style.width = '100%'; pct.textContent = '100%'; }
+        if (text != null) lab.textContent = text;
+      }
+      setTimeout(() => {
+        card.classList.add('leaving');
+        setTimeout(() => card.remove(), 320);
+      }, ms);
+      return api;
+    }
+    api.set(fraction, label);
+    return api;
+  };
+  /**
+   * 진행 카드와 함께 작업 실행: await U.withProgress('ZIP 만들기', async (p) => { ... p.set(i / n) ... })
+   * 오류가 나면 카드에 실패를 표시하고 오류를 다시 던집니다 (U.busy 와 함께 쓰면 토스트도 뜸).
+   */
+  U.withProgress = async (title, fn, { doneText = '완료' } = {}) => {
+    const p = U.progress(title);
+    try {
+      const r = await fn(p);
+      p.done(typeof doneText === 'function' ? doneText(r) : doneText);
+      return r;
+    } catch (e) {
+      p.fail(e?.userMessage || '실패했습니다');
+      throw e;
+    }
+  };
+  /** 긴 반복 작업 중간에 화면이 그려질 틈을 줍니다. */
+  U.tick = () => new Promise((r) => setTimeout(r, 0));
+
   /** 버튼을 잠그고 스피너를 보여주며 비동기 작업 실행. 오류는 토스트로 표시. */
   U.busy = async (btn, fn) => {
     if (btn) { btn.disabled = true; btn.classList.add('is-busy'); }
@@ -373,26 +459,29 @@
   };
 
   /* ---------- PDF (pdf.js) ---------- */
-  /** pdf.js 를 쓰는 페이지에서만 사용. 워커 경로 설정 후 pdfjsLib 반환. */
-  U.pdfjs = () => {
-    const lib = window.pdfjsLib;
-    if (!lib) throw new Error('pdf.js 가 로드되지 않았습니다');
-    if (!lib.GlobalWorkerOptions.workerSrc) lib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdf.worker.min.js';
-    return lib;
-  };
+  /** pdf.js(ES 모듈, js/pdfjs-loader.mjs 가 불러옴)가 준비되면 pdfjsLib 을 돌려줍니다. */
+  U.pdfjsLib = () => new Promise((resolve, reject) => {
+    const done = () => (window.pdfjsLib ? resolve(window.pdfjsLib)
+      : reject(Object.assign(new Error('pdf.js load failed'), { userMessage: 'PDF 도구를 불러오지 못했습니다. 새로고침해 보세요' })));
+    if (window.pdfjsLib || window.pdfjsLoadError) done();
+    else window.addEventListener('pdfjs-ready', done, { once: true });
+  });
   /** ArrayBuffer/Uint8Array → pdf.js 문서. 원본 버퍼는 복사해서 넘기므로 계속 사용 가능. */
   U.pdfjsOpen = async (bytes, password) => {
-    const lib = U.pdfjs();
+    const lib = await U.pdfjsLib();
+    const dir = window.PDFJS_DIR;
     const data = new Uint8Array(bytes).slice();
     try {
       return await lib.getDocument({
         data,
         password,
-        isEvalSupported: false,
         // 글꼴이 임베드되지 않은 한글(CJK) PDF 도 글자가 보이도록
-        cMapUrl: '/static/vendor/cmaps/',
+        cMapUrl: `${dir}cmaps/`,
         cMapPacked: true,
-        standardFontDataUrl: '/static/vendor/standard_fonts/',
+        standardFontDataUrl: `${dir}standard_fonts/`,
+        wasmUrl: `${dir}wasm/`,
+        iccUrl: `${dir}iccs/`,
+        enableScripting: false,
       }).promise;
     } catch (e) {
       if (e?.name === 'PasswordException') throw passwordError(e.code === 2 || password != null);

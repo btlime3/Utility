@@ -1,7 +1,8 @@
 """Utility 웹 서버.
 
 모든 도구는 브라우저 안에서만 동작합니다. 서버는 HTML/JS/CSS 정적 자원만 내려주며,
-파일 업로드나 입력 텍스트를 받는 엔드포인트가 아예 없습니다(GET 전용).
+파일이나 입력 텍스트를 받아 처리·저장하는 엔드포인트가 없습니다.
+예외는 '접속 환경 테스트'의 속도 측정용 업로드(app/api.py)로, 받은 바이트 수만 세고 바로 버립니다.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .api import router as api_router
 from .tools import APP_BY_ID, APPS, FEATURE_COUNT
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -54,7 +56,8 @@ templates.env.globals.update(
 CSP = "; ".join(
     [
         "default-src 'self'",
-        "script-src 'self'",
+        # wasm-unsafe-eval: pdf.js 의 이미지 디코더(WebAssembly) 용. 자바스크립트 eval 은 여전히 금지
+        "script-src 'self' 'wasm-unsafe-eval'",
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob:",
         "font-src 'self'",
@@ -85,6 +88,9 @@ async def security_headers(request: Request, call_next):
     else:
         h.setdefault("Cache-Control", "no-cache")
     return response
+
+
+app.include_router(api_router)  # 접속 환경 테스트용 (/api/ip, /api/ping, /api/speed/*)
 
 
 @app.get("/", response_class=HTMLResponse)

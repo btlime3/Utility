@@ -19,6 +19,6 @@
 {% endblock %}
 
 {% block scripts %}
-{% for s in app.vendor_scripts %}<script src="{{ static_url(s) }}"></script>
+{% for s in app.vendor_scripts %}<script{% if s.endswith('.mjs') %} type="module"{% endif %} src="{{ static_url(s) }}"></script>
 {% endfor %}<script src="{{ static_url(app.script) }}"></script>
 {% endblock %}
