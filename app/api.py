@@ -53,7 +53,8 @@ async def speed_down(bytes: int = 5 * 1024 * 1024):  # noqa: A002 - 쿼리 이�
             yield _RANDOM[:n]
             left -= n
 
-    headers = {**NO_STORE, "Content-Length": str(size), "Content-Encoding": "identity"}
+    # X-Accel-Buffering: nginx 가 응답을 모아 두지 않고 바로 흘려보내도록 (속도 측정 정확도)
+    headers = {**NO_STORE, "Content-Length": str(size), "Content-Encoding": "identity", "X-Accel-Buffering": "no"}
     return StreamingResponse(gen(), media_type="application/octet-stream", headers=headers)
 
 

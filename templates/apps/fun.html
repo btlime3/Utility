@@ -1,4 +1,177 @@
 {% extends "app_base.html" %}
+
+{% macro presets(tool) %}
+<div class="preset" data-tool="{{ tool }}">
+  <span class="tb-label preset-label">이 브라우저에 저장</span>
+  <select class="select preset-sel" aria-label="저장한 목록 불러오기">
+    <option value="">저장한 목록…</option>
+  </select>
+  <button type="button" class="btn btn-sm preset-save"><span data-icon="save"></span>저장</button>
+  <button type="button" class="ibtn preset-del" aria-label="선택한 목록 지우기" title="선택한 목록 지우기" disabled><span data-icon="trash"></span></button>
+</div>
+{% endmacro %}
+
 {% block app %}
-<div class="panel empty">준비 중입니다.</div>
+<div class="toolbar">
+  <div class="toolbar-row">
+    <div class="tabs" id="fun-tabs">
+      <button class="tab" data-tab="ladder"><span data-icon="ladder"></span>사다리타기</button>
+      <button class="tab" data-tab="roulette"><span data-icon="wheel"></span>돌림판</button>
+      <button class="tab" data-tab="draw"><span data-icon="cards"></span>제비뽑기</button>
+      <button class="tab" data-tab="team"><span data-icon="users"></span>팀 나누기</button>
+    </div>
+  </div>
+
+  <div class="toolbar-row" data-panel="ladder">
+    <button type="button" class="btn btn-sm btn-primary" id="ld-all"><span data-icon="play"></span>모두 보기</button>
+    <button type="button" class="btn btn-sm" id="ld-shuffle"><span data-icon="shuffle"></span>다시 섞기</button>
+    <button type="button" class="btn btn-sm" id="ld-reveal"><span data-icon="eye"></span>결과 공개</button>
+    <span class="spacer"></span>
+    {{ presets('ladder') }}
+  </div>
+
+  <div class="toolbar-row" data-panel="roulette">
+    <label class="check"><input type="checkbox" id="rl-remove"> 당첨된 항목 빼고 계속</label>
+    <span class="spacer"></span>
+    {{ presets('roulette') }}
+  </div>
+
+  <div class="toolbar-row" data-panel="draw">
+    <button type="button" class="btn btn-sm btn-primary" id="dr-shuffle"><span data-icon="shuffle"></span>다시 섞기</button>
+    <button type="button" class="btn btn-sm" id="dr-flipall"><span data-icon="eye"></span>모두 뒤집기</button>
+    <span class="spacer"></span>
+    {{ presets('draw') }}
+  </div>
+
+  <div class="toolbar-row" data-panel="team">
+    <button type="button" class="btn btn-sm btn-primary" id="tm-go"><span data-icon="shuffle"></span>팀 나누기</button>
+    <button type="button" class="btn btn-sm" id="tm-copy" disabled><span data-icon="copy"></span>결과 복사</button>
+    <span class="spacer"></span>
+    {{ presets('team') }}
+  </div>
+</div>
+
+<!-- ================= 사다리타기 ================= -->
+<div class="fun-layout" data-panel="ladder">
+  <section class="panel stack fun-inputs">
+    <div class="field">
+      <label for="ld-names-in">참가자 <span class="faint">(한 줄에 한 명 · 2~12명)</span></label>
+      <textarea class="textarea" id="ld-names-in" rows="6" spellcheck="false"></textarea>
+    </div>
+    <div class="field">
+      <label for="ld-results-in">결과 <span class="faint">(한 줄에 하나)</span></label>
+      <textarea class="textarea" id="ld-results-in" rows="6" spellcheck="false"></textarea>
+      <div class="cluster fill-btns">
+        <button type="button" class="btn btn-sm btn-ghost" data-fill="win1">당첨 1 + 꽝</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-fill="rank">1등 · 2등 · 3등…</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-fill="order">1번 · 2번 · 3번…</button>
+      </div>
+    </div>
+    <p class="hint" id="ld-hint"></p>
+  </section>
+
+  <section class="panel ladder-stage">
+    <div class="ladder-names" id="ld-names"></div>
+    <div class="ladder-board" id="ld-board"><svg id="ld-svg" aria-hidden="true"></svg></div>
+    <div class="ladder-results" id="ld-results"></div>
+    <div class="fun-summary" id="ld-summary-wrap" hidden>
+      <div class="fun-summary-head">
+        <h3>결과</h3>
+        <button type="button" class="btn btn-sm btn-ghost" id="ld-copy"><span data-icon="copy"></span>복사</button>
+      </div>
+      <ol class="fun-list" id="ld-summary"></ol>
+    </div>
+    <p class="hint ladder-tip">위의 이름을 누르면 사다리를 따라 내려갑니다.</p>
+  </section>
+</div>
+
+<!-- ================= 돌림판 ================= -->
+<div class="fun-layout" data-panel="roulette">
+  <section class="panel stack fun-inputs">
+    <div class="field">
+      <label for="rl-items">항목 <span class="faint">(한 줄에 하나 · 2개 이상)</span></label>
+      <textarea class="textarea" id="rl-items" rows="9" spellcheck="false"></textarea>
+      <p class="hint">당첨 확률을 높이려면 <code>커피*3</code> 처럼 뒤에 <code>*숫자</code>를 붙이세요. 칸 크기도 그만큼 커집니다.</p>
+    </div>
+    <div class="fun-summary" id="rl-history-wrap" hidden>
+      <div class="fun-summary-head">
+        <h3>지금까지 나온 결과</h3>
+        <div class="cluster">
+          <button type="button" class="btn btn-sm btn-ghost" id="rl-copy"><span data-icon="copy"></span>복사</button>
+          <button type="button" class="ibtn" id="rl-clear" aria-label="기록 지우기" title="기록 지우기"><span data-icon="trash"></span></button>
+        </div>
+      </div>
+      <ol class="fun-list" id="rl-history"></ol>
+    </div>
+  </section>
+
+  <section class="panel wheel-stage" id="rl-stage">
+    <div class="wheel-wrap" id="rl-wrap">
+      <div class="wheel-pointer" id="rl-pointer" aria-hidden="true"></div>
+      <canvas id="rl-canvas" aria-label="돌림판"></canvas>
+      <button type="button" class="wheel-spin" id="rl-spin">돌리기</button>
+    </div>
+    <div class="wheel-result" id="rl-result" aria-live="polite"></div>
+  </section>
+</div>
+
+<!-- ================= 제비뽑기 ================= -->
+<div class="fun-layout" data-panel="draw">
+  <section class="panel stack fun-inputs">
+    <div class="seg" id="dr-mode">
+      <button type="button" class="active" data-mode="win">당첨 · 꽝</button>
+      <button type="button" data-mode="list">직접 입력</button>
+    </div>
+    <div class="stack" id="dr-win-pane">
+      <div class="grid-2 tight">
+        <div class="field"><label for="dr-total">전체 장수</label><input class="input" type="number" id="dr-total" min="2" max="60" value="8"></div>
+        <div class="field"><label for="dr-wins">당첨 수</label><input class="input" type="number" id="dr-wins" min="1" max="59" value="1"></div>
+      </div>
+      <div class="grid-2 tight">
+        <div class="field"><label for="dr-win-label">당첨 문구</label><input class="input" id="dr-win-label" value="당첨" maxlength="20"></div>
+        <div class="field"><label for="dr-lose-label">꽝 문구</label><input class="input" id="dr-lose-label" value="꽝" maxlength="20"></div>
+      </div>
+    </div>
+    <div class="field" id="dr-list-pane" hidden>
+      <label for="dr-list">카드 내용 <span class="faint">(한 줄에 한 장 · 2~60장)</span></label>
+      <textarea class="textarea" id="dr-list" rows="8" spellcheck="false"></textarea>
+    </div>
+    <p class="hint" id="dr-hint"></p>
+    <div class="fun-summary" id="dr-summary-wrap" hidden>
+      <div class="fun-summary-head">
+        <h3>뽑은 순서</h3>
+        <button type="button" class="btn btn-sm btn-ghost" id="dr-copy"><span data-icon="copy"></span>복사</button>
+      </div>
+      <ol class="fun-list" id="dr-summary"></ol>
+    </div>
+  </section>
+
+  <section class="panel draw-stage">
+    <div class="cards" id="dr-cards"></div>
+    <p class="hint draw-tip">카드를 눌러 뒤집으세요.</p>
+  </section>
+</div>
+
+<!-- ================= 팀 나누기 ================= -->
+<div class="fun-layout" data-panel="team">
+  <section class="panel stack fun-inputs">
+    <div class="field">
+      <label for="tm-names">이름 <span class="faint">(한 줄에 한 명, 또는 쉼표로 구분)</span></label>
+      <textarea class="textarea" id="tm-names" rows="10" spellcheck="false"></textarea>
+    </div>
+    <div class="seg" id="tm-mode">
+      <button type="button" class="active" data-mode="teams">팀 수로</button>
+      <button type="button" data-mode="size">팀당 인원으로</button>
+    </div>
+    <div class="field">
+      <label for="tm-value" id="tm-value-label">팀 수</label>
+      <input class="input" type="number" id="tm-value" min="1" max="50" value="2">
+    </div>
+    <p class="hint" id="tm-hint"></p>
+  </section>
+
+  <section class="panel team-stage">
+    <div class="teams" id="tm-teams"><div class="empty">이름을 넣고 "팀 나누기"를 누르세요</div></div>
+  </section>
+</div>
 {% endblock %}

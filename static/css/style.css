@@ -19,6 +19,8 @@
   --c-image: #12a594;
   --c-calc: #e08a00;
   --c-text: #8e4ec6;
+  --c-fun: #d6409f;
+  --c-test: #0b8fb3;
   --radius: 12px;
   --radius-sm: 8px;
   --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04);
@@ -173,6 +175,8 @@ code, .mono { font-family: var(--mono); font-size: 13.5px; }
 .cat-image { color: var(--c-image); background: color-mix(in srgb, var(--c-image) 12%, transparent); }
 .cat-calc { color: var(--c-calc); background: color-mix(in srgb, var(--c-calc) 14%, transparent); }
 .cat-text { color: var(--c-text); background: color-mix(in srgb, var(--c-text) 12%, transparent); }
+.cat-fun { color: var(--c-fun); background: color-mix(in srgb, var(--c-fun) 12%, transparent); }
+.cat-test { color: var(--c-test); background: color-mix(in srgb, var(--c-test) 12%, transparent); }
 
 /* ---------- 앱 페이지 ---------- */
 .container.wide { max-width: 1440px; }
