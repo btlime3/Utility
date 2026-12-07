@@ -17,8 +17,6 @@
     'cat-text': '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
     upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
-    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
-    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
     search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
     lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
@@ -323,17 +321,7 @@
   };
 
   /* ---------- 초기화 ---------- */
-  document.addEventListener('DOMContentLoaded', () => {
-    U.hydrateIcons();
-    const btn = U.$('#theme-toggle');
-    btn?.addEventListener('click', () => {
-      const root = document.documentElement;
-      const cur = root.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-      const next = cur === 'dark' ? 'light' : 'dark';
-      root.dataset.theme = next;
-      try { localStorage.setItem('theme', next); } catch {}
-    });
-  });
+  document.addEventListener('DOMContentLoaded', () => U.hydrateIcons());
   // 스크립트가 body 끝에서 로드되므로 이미 DOM 이 준비된 경우 즉시 실행
   if (document.readyState !== 'loading') U.hydrateIcons();
 })();

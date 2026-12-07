@@ -5,22 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% if page_title %}{{ page_title }} · {% endif %}{{ site_name }}</title>
   <meta name="description" content="PDF · 이미지 · 계산기 · 해시 · Base64 등 자주 쓰는 도구 모음.">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="{{ static_url('favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ static_url('css/style.css') }}">
-  <script src="{{ static_url('js/theme.js') }}"></script>
   {% block head %}{% endblock %}
 </head>
 <body>
+  <!-- 배경 장식 (천천히 움직이는 은은한 빛 + 점 격자) -->
+  <div class="bg-deco" aria-hidden="true">
+    <div class="bg-grid"></div>
+    <div class="bg-glow g1"></div>
+    <div class="bg-glow g2"></div>
+    <div class="bg-glow g3"></div>
+  </div>
+
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="/"><span class="brand-mark">U</span><span>Utility</span></a>
       <nav class="header-nav" aria-label="카테고리">
         {% for c in categories %}<a href="/#{{ c.id }}">{{ c.name }}</a>{% endfor %}
       </nav>
-      <button type="button" class="icon-btn" id="theme-toggle" aria-label="밝게/어둡게 전환" title="밝게/어둡게 전환">
-        <span data-icon="moon" class="only-light"></span><span data-icon="sun" class="only-dark"></span>
-      </button>
     </div>
   </header>
 
@@ -30,7 +35,7 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span class="muted">&copy; {{ site_name }}</span>
+      <span>&copy; {{ copyright_owner }}</span>
     </div>
   </footer>
 

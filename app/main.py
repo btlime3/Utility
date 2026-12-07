@@ -20,6 +20,7 @@ from .tools import CATEGORIES, CATEGORY_BY_ID, TOOLS, TOOLS_BY_PATH, tools_in
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 SITE_NAME = "Utility"
+COPYRIGHT_OWNER = "Akotis"
 DEV = os.environ.get("UTILITY_DEV") == "1"  # run.py --reload 일 때 켜짐
 
 
@@ -44,6 +45,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 templates.env.globals.update(
     site_name=SITE_NAME,
+    copyright_owner=COPYRIGHT_OWNER,
     categories=CATEGORIES,
     category_by_id=CATEGORY_BY_ID,
     tools=TOOLS,
