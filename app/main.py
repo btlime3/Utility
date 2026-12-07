@@ -77,6 +77,9 @@ async def security_headers(request: Request, call_next):
     h.setdefault("X-Frame-Options", "DENY")
     h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), interest-cohort=()")
+    # 다른 사이트 창·페이지와 이 사이트를 격리
+    h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    h.setdefault("Cross-Origin-Resource-Policy", "same-origin")
     if request.url.path.startswith("/static/") and not DEV:
         h.setdefault("Cache-Control", "public, max-age=604800")
     else:

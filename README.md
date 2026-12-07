@@ -25,6 +25,19 @@
 - 위 라이브러리는 `static/vendor/` 에 들어 있어 CDN 없이 동작합니다 (라이선스: `static/vendor/licenses/`).
 - CSP 를 `script-src 'self'` 로 걸어 외부 스크립트가 끼어들 수 없게 했습니다.
 
+## 보안 메모 (공개 운영)
+
+- **사용자끼리 데이터가 섞일 수 없는 구조**: 서버에 저장소·세션·업로드 API 가 없고(GET 전용, 그 외 메서드는 405),
+  앱 코드에는 `fetch`/`XHR`/`localStorage`/쿠키 같은 전송·저장 코드가 없습니다. CSP `connect-src 'self'` 로 외부 전송도 막혀 있습니다.
+- **난수·비밀 값**: 난수, OpenSSL rand, bcrypt 솔트는 각 브라우저의 `crypto.getRandomValues` 로 만듭니다. 서버는 값을 모릅니다.
+- **응답 헤더**: CSP(`script-src 'self'`, 인라인 스크립트·eval 불가), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`,
+  `Permissions-Policy`, `Cross-Origin-Opener-Policy`/`Cross-Origin-Resource-Policy: same-origin`, 서버 이름 헤더 숨김. HSTS 는 nginx 에서.
+- **nginx**: GET/HEAD 외 요청 거절, IP 당 요청 속도 제한(`limit_req`), 요청 본문 1MB 제한, `server_tokens off`.
+- **pdf.js 3.11.174**: 악성 PDF 로 스크립트를 실행하는 취약점(CVE-2024-4367)이 알려진 버전이지만,
+  `isEvalSupported: false` 와 CSP(eval 금지) 두 겹으로 막혀 있습니다. 여유가 될 때 pdf.js 4.x 이상으로 올리는 것을 권장합니다.
+- **운영 시 할 일**: `pip install -U -r requirements.txt` 로 서버 패키지를 가끔 올리고, Ubuntu 보안 업데이트를 켜 두세요.
+  사이트 JS 가 바뀌면 사용자 브라우저가 그 코드를 그대로 실행하므로, 서버 계정(SSH)과 배포 경로(/opt/utility) 권한 관리가 가장 중요합니다.
+
 ## 구조
 
 ```
