@@ -1,57 +1,96 @@
 {% extends "app_base.html" %}
 {% from "_macros.html" import dropzone %}
-{% block app_head %}
-<style>
-  .toolbar input[type="range"] { width: 150px; }
-  .toolbar .input.num { width: 84px; text-align: right; }
-  .tb-value { font-size: 13px; font-weight: 600; min-width: 34px; font-variant-numeric: tabular-nums; }
-  .out-list { display: flex; flex-direction: column; gap: 6px; }
-  .out-list .output-line .k { width: 84px; }
-  .out-list .output-line .len { font-size: 12px; color: var(--text-3); white-space: nowrap; }
-  .out-list .output-line.match { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, var(--surface)); }
-  .out-list .output-line .v { font-size: 14px; }
-  .more > summary { cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--text-2); padding: 4px 0; user-select: none; }
-  .more > summary:hover { color: var(--text); }
-  .more[open] > summary { margin-bottom: 10px; }
-  .b64-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
-  .b64-status { min-height: 20px; font-size: 13px; }
-  .b64-status.err { color: var(--danger); }
-  .b64-preview { max-width: 100%; max-height: 260px; border-radius: 8px; border: 1px solid var(--border); align-self: flex-start; }
-  .b64-textarea { min-height: 240px; }
-  .rd-opts { display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: flex-end; }
-  .rd-opts .field { width: 130px; }
-  .rd-checks { display: flex; flex-wrap: wrap; gap: 8px 16px; padding-bottom: 8px; }
-  .rd-nums { display: flex; flex-wrap: wrap; gap: 8px; }
-  .rd-nums button {
-    min-width: 56px; height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--border);
-    background: var(--surface-2); font: 600 18px/1 var(--font); font-variant-numeric: tabular-nums; color: var(--text); cursor: pointer;
-    animation: pop .3s ease backwards; animation-delay: calc(var(--i, 0) * 25ms);
-  }
-  .rd-nums button:hover { border-color: var(--border-strong); background: var(--surface); }
-  .rd-nums.single button { font-size: 40px; height: 84px; padding: 0 28px; border-radius: 16px; color: var(--accent); }
-  @keyframes pop { from { opacity: 0; transform: scale(.85); } }
-  .os-cmd {
-    display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: var(--radius-sm);
-    background: #18181b; color: #e4e4e7; font-family: var(--mono); font-size: 14px;
-  }
-  .os-cmd .prompt { color: #71717a; user-select: none; }
-  .os-cmd code { flex: 1; color: #fafafa; }
-  .os-cmd .ibtn { color: #a1a1aa; }
-  .os-cmd .ibtn:hover { background: #27272a; color: #fff; }
-  .os-presets { display: flex; gap: 4px; }
-  .os-presets button { min-width: 38px; }
-  .os-presets button.active { background: var(--accent-soft); color: var(--accent); }
-</style>
-{% endblock %}
 
 {% block app %}
 <div class="toolbar">
   <div class="toolbar-row">
     <div class="tabs" id="text-tabs">
-      <button class="tab" data-tab="hash"><span data-icon="hash"></span>해시</button>
+      <button class="tab" data-tab="count"><span data-icon="type"></span>글자 수</button>
+      <button class="tab" data-tab="json"><span data-icon="braces"></span>JSON</button>
       <button class="tab" data-tab="base64"><span data-icon="binary"></span>Base64</button>
+      <button class="tab" data-tab="hash"><span data-icon="hash"></span>해시</button>
+      <button class="tab" data-tab="bcrypt"><span data-icon="lock"></span>bcrypt</button>
       <button class="tab" data-tab="random"><span data-icon="dice"></span>난수</button>
       <button class="tab" data-tab="openssl"><span data-icon="terminal"></span>OpenSSL rand</button>
+      <button class="tab" data-tab="qr"><span data-icon="qr"></span>QR 코드</button>
+    </div>
+  </div>
+
+  <!-- JSON 옵션 -->
+  <div class="toolbar-row" data-panel="json">
+    <div class="seg" id="json-mode">
+      <button type="button" class="active" data-mode="pretty">보기 좋게</button>
+      <button type="button" data-mode="minify">한 줄로</button>
+    </div>
+    <span class="tb-sep"></span>
+    <div class="tb-group">
+      <label class="tb-label" for="json-indent">들여쓰기</label>
+      <select class="select" id="json-indent">
+        <option value="2">2칸</option>
+        <option value="4">4칸</option>
+        <option value="tab">탭</option>
+      </select>
+    </div>
+    <label class="check"><input type="checkbox" id="json-sort"> 키 이름순 정렬</label>
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-sm btn-ghost" id="json-expand">모두 펼치기</button>
+    <button type="button" class="btn btn-sm btn-ghost" id="json-collapse">모두 접기</button>
+    <button type="button" class="btn btn-sm" id="json-copy"><span data-icon="copy"></span>결과 복사</button>
+  </div>
+
+  <!-- bcrypt 옵션 -->
+  <div class="toolbar-row" data-panel="bcrypt">
+    <div class="tb-group">
+      <label class="tb-label" for="bc-cost">비용(cost)</label>
+      <select class="select" id="bc-cost">
+        {% for c in range(4, 15) %}<option value="{{ c }}"{% if c == 10 %} selected{% endif %}>{{ c }}{% if c == 10 %} (기본){% endif %}</option>{% endfor %}
+      </select>
+    </div>
+    <span class="tb-sep"></span>
+    <div class="tb-group">
+      <label class="tb-label" for="bc-prefix">형식</label>
+      <select class="select" id="bc-prefix">
+        <option value="$2y$">$2y$ · Apache · PHP · .htpasswd</option>
+        <option value="$2b$">$2b$ · 표준 (OpenBSD · Python 등)</option>
+        <option value="$2a$">$2a$ · 예전 형식</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- QR 옵션 -->
+  <div class="toolbar-row" data-panel="qr">
+    <div class="seg" id="qr-mode">
+      <button type="button" class="active" data-mode="make">만들기</button>
+      <button type="button" data-mode="read">읽기</button>
+    </div>
+    <span class="tb-sep" data-qr-make></span>
+    <div class="tb-group" data-qr-make>
+      <label class="tb-label" for="qr-ecl">오류 복원</label>
+      <select class="select" id="qr-ecl">
+        <option value="L">낮음 (7%)</option>
+        <option value="M" selected>보통 (15%)</option>
+        <option value="Q">높음 (25%)</option>
+        <option value="H">최고 (30%)</option>
+      </select>
+    </div>
+    <div class="tb-group" data-qr-make>
+      <label class="tb-label" for="qr-size">크기</label>
+      <select class="select" id="qr-size">
+        <option value="256">256px</option>
+        <option value="512" selected>512px</option>
+        <option value="1024">1024px</option>
+      </select>
+    </div>
+    <div class="tb-group" data-qr-make>
+      <label class="tb-label" for="qr-fg">색</label>
+      <input class="input color-in" type="color" id="qr-fg" value="#000000" aria-label="QR 색">
+      <input class="input color-in" type="color" id="qr-bg" value="#ffffff" aria-label="배경색">
+    </div>
+    <span class="spacer"></span>
+    <div class="tb-group" data-qr-make>
+      <button type="button" class="btn btn-sm" id="qr-copy" disabled><span data-icon="copy"></span>복사</button>
+      <button type="button" class="btn btn-sm" id="qr-svg" disabled>SVG</button>
+      <button type="button" class="btn btn-sm btn-primary" id="qr-png" disabled><span data-icon="download"></span>PNG 저장</button>
     </div>
   </div>
 
@@ -123,6 +162,41 @@
     <span class="spacer"></span>
     <button type="button" class="btn btn-primary btn-sm" id="os-gen"><span data-icon="refresh"></span>다시 생성</button>
   </div>
+</div>
+
+<!-- ================= 글자 수 ================= -->
+<section class="panel stack" data-panel="count">
+  <div class="cnt-stats">
+    <div class="result big"><span class="label">공백 포함</span><span class="value" id="cnt-all">0</span></div>
+    <div class="result big"><span class="label">공백 제외</span><span class="value" id="cnt-nospace">0</span></div>
+    <div class="result"><span class="label">단어</span><span class="value" id="cnt-words">0</span></div>
+    <div class="result"><span class="label">줄</span><span class="value" id="cnt-lines">0</span></div>
+    <div class="result"><span class="label">바이트 (UTF-8)</span><span class="value" id="cnt-bytes">0</span></div>
+  </div>
+  <textarea class="textarea cnt-text" id="cnt-text" placeholder="글자 수를 셀 텍스트를 입력하거나 붙여넣으세요" spellcheck="false" aria-label="글자 수를 셀 텍스트"></textarea>
+  <div class="cluster">
+    <button type="button" class="btn btn-sm btn-ghost" id="cnt-clear"><span data-icon="trash"></span>지우기</button>
+    <span class="hint">줄바꿈은 공백으로 셉니다. 이모지·결합 문자는 보이는 글자 하나를 1자로 셉니다.</span>
+  </div>
+</section>
+
+<!-- ================= JSON ================= -->
+<div class="grid-2" data-panel="json">
+  <section class="panel stack">
+    <div class="b64-head">
+      <h3>입력</h3>
+      <button type="button" class="btn btn-sm btn-ghost" id="json-clear"><span data-icon="trash"></span>지우기</button>
+    </div>
+    <textarea class="textarea mono json-in" id="json-in" placeholder='{"name": "Akotis", "tools": ["pdf", "image"]}' spellcheck="false" aria-label="JSON 입력"></textarea>
+    <div class="b64-status" id="json-status"></div>
+  </section>
+  <section class="panel stack">
+    <div class="b64-head">
+      <h3>결과</h3>
+      <span class="faint small" id="json-info"></span>
+    </div>
+    <div class="json-view" id="json-view"><div class="empty">JSON을 입력하면 보기 좋게 정리됩니다</div></div>
+  </section>
 </div>
 
 <!-- ================= 해시 ================= -->
@@ -253,4 +327,69 @@
     <span class="hint" id="os-info"></span>
   </div>
 </section>
+
+<!-- ================= bcrypt ================= -->
+<div class="grid-2" data-panel="bcrypt" data-worker="{{ static_url('js/workers/bcrypt.js') }}&amp;lib={{ static_url('vendor/bcrypt.js')|urlencode }}">
+  <section class="panel stack">
+    <h3>해시 만들기</h3>
+    <div class="field">
+      <label for="bc-pw">비밀번호</label>
+      <div class="pw-field">
+        <input class="input" type="password" id="bc-pw" autocomplete="off" spellcheck="false">
+        <button type="button" class="ibtn" data-reveal="#bc-pw" aria-label="비밀번호 보기"><span data-icon="eye"></span></button>
+      </div>
+      <span class="hint" id="bc-pw-hint"></span>
+    </div>
+    <div class="field">
+      <label for="bc-user">사용자 이름 <span class="faint">(선택 · .htpasswd 한 줄로 만들기)</span></label>
+      <input class="input" id="bc-user" autocomplete="off" spellcheck="false" placeholder="예: admin">
+    </div>
+    <div><button type="button" class="btn btn-primary" id="bc-gen"><span data-icon="lock"></span>해시 만들기</button></div>
+    <div class="out-list" id="bc-out"></div>
+    <p class="hint" id="bc-info">같은 비밀번호라도 만들 때마다 솔트가 달라 결과가 바뀝니다. 검증에는 어느 결과든 똑같이 쓸 수 있습니다.</p>
+  </section>
+  <section class="panel stack">
+    <h3>해시 확인</h3>
+    <div class="field">
+      <label for="bc-vpw">비밀번호</label>
+      <div class="pw-field">
+        <input class="input" type="password" id="bc-vpw" autocomplete="off" spellcheck="false">
+        <button type="button" class="ibtn" data-reveal="#bc-vpw" aria-label="비밀번호 보기"><span data-icon="eye"></span></button>
+      </div>
+    </div>
+    <div class="field">
+      <label for="bc-vhash">bcrypt 해시 <span class="faint">(.htpasswd 줄 그대로 붙여넣어도 됩니다)</span></label>
+      <input class="input mono" id="bc-vhash" autocomplete="off" spellcheck="false" placeholder="$2y$10$...">
+    </div>
+    <div><button type="button" class="btn" id="bc-verify"><span data-icon="check"></span>일치하는지 확인</button></div>
+    <div id="bc-vresult"></div>
+  </section>
+</div>
+
+<!-- ================= QR 코드 ================= -->
+<div data-panel="qr" id="qr" data-qrcode-src="{{ static_url('vendor/qrcode.js') }}" data-jsqr-src="{{ static_url('vendor/jsQR.js') }}">
+  <div class="grid-2" id="qr-make">
+    <section class="panel stack">
+      <div class="field">
+        <label for="qr-text">QR 코드에 담을 내용</label>
+        <textarea class="textarea" id="qr-text" placeholder="https://utility.akotis.kr 처럼 주소나 아무 텍스트를 입력하세요" spellcheck="false"></textarea>
+      </div>
+      <p class="hint" id="qr-info"></p>
+    </section>
+    <section class="panel qr-preview">
+      <canvas id="qr-canvas" hidden></canvas>
+      <div class="empty" id="qr-empty">내용을 입력하면 QR 코드가 나타납니다</div>
+    </section>
+  </div>
+  <div class="grid-2" id="qr-read" hidden>
+    <section class="panel stack">
+      {{ dropzone('qr-drop', accept='image/*', title='QR 코드 이미지를 끌어다 놓거나 클릭해서 선택', hint='캡처한 화면을 Ctrl+V로 바로 붙여넣어도 됩니다') }}
+      <div class="qr-read-img" id="qr-read-img" hidden><canvas id="qr-read-canvas"></canvas></div>
+    </section>
+    <section class="panel stack">
+      <h3>읽은 내용</h3>
+      <div class="stack" id="qr-result"><div class="empty">QR 코드 이미지를 넣으면 내용이 여기에 표시됩니다</div></div>
+    </section>
+  </div>
+</div>
 {% endblock %}

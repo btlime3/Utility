@@ -37,7 +37,14 @@
     return row;
   };
 
-  U.tabs('#text-tabs');
+  U.registerIcons({
+    braces: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
+    qr: '<rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>',
+  });
+  // 탭을 처음 열 때 필요한 준비 (아래에서 채움)
+  const tabInit = {};
+  function onTab(id) { const f = tabInit[id]; if (f) { delete tabInit[id]; f(); } }
+  const tabs = U.tabs('#text-tabs', { onChange: (id) => onTab(id) });
 
   /* ==========================================================
      해시
@@ -240,7 +247,7 @@
   };
   const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'application/pdf': 'pdf', 'application/zip': 'zip', 'text/plain': 'txt', 'application/json': 'json' };
 
-  seg('#b64-mode', 'mode', (v) => {
+  const b64Mode = seg('#b64-mode', 'mode', (v) => {
     $('#b64-text').hidden = v !== 'text';
     $('#b64-file').hidden = v !== 'file';
     U.$$('[data-b64-text]').forEach((el) => (el.hidden = v !== 'text'));
@@ -306,7 +313,7 @@
     } else ta.value = out;
     $('#f-len').textContent = `${U.fmtNum(out.length)}자`;
   };
-  U.dropzone('#f-drop', async ([file]) => {
+  const encodeFileB64 = async (file) => {
     encFile = file;
     encB64 = toB64(new Uint8Array(await file.arrayBuffer()));
     $('#f-enc-result').hidden = false;
@@ -321,7 +328,8 @@
       img.hidden = false;
     } else img.hidden = true;
     renderEnc();
-  }, { paste: true });
+  };
+  U.dropzone('#f-drop', ([file]) => encodeFileB64(file));
   $('#f-dataurl').addEventListener('change', renderEnc);
   $('#f-copy').addEventListener('click', () => encFile && U.copy(fileOutput()));
   $('#f-save').addEventListener('click', () =>
@@ -545,6 +553,484 @@
   $('#os-gen').addEventListener('click', osGenerate);
   $('#os-copy-cmd').addEventListener('click', () => U.copy($('#os-cmd').textContent));
   $('#os-copy-all').addEventListener('click', () => osValues.length && U.copy(osValues.join('\n')));
+
+  /* ==========================================================
+     글자 수
+     ========================================================== */
+  const graphemer = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('ko', { granularity: 'grapheme' }) : null;
+  /** 보이는 글자 단위로 세기 (이모지·결합 문자 1자) */
+  const countChars = (str) => {
+    if (!graphemer) return [...str].length;
+    let n = 0;
+    for (const _ of graphemer.segment(str)) n++; // eslint-disable-line no-unused-vars
+    return n;
+  };
+  const cntText = $('#cnt-text');
+  const cntUpdate = () => {
+    const t = cntText.value.replace(/\r\n?/g, '\n');
+    $('#cnt-all').textContent = U.fmtNum(countChars(t), 0);
+    $('#cnt-nospace').textContent = U.fmtNum(countChars(t.replace(/\s+/g, '')), 0);
+    $('#cnt-words').textContent = U.fmtNum((t.match(/\S+/g) || []).length, 0);
+    $('#cnt-lines').textContent = U.fmtNum(t ? t.split('\n').length : 0, 0);
+    $('#cnt-bytes').textContent = U.fmtNum(enc.encode(t).length, 0);
+  };
+  let cntTimer;
+  cntText.addEventListener('input', () => { clearTimeout(cntTimer); cntTimer = setTimeout(cntUpdate, cntText.value.length > 200000 ? 150 : 0); });
+  $('#cnt-clear').addEventListener('click', () => { cntText.value = ''; cntUpdate(); cntText.focus(); });
+  cntUpdate();
+
+  /* ==========================================================
+     JSON 보기
+     ========================================================== */
+  const jsonIn = $('#json-in');
+  const jsonView = $('#json-view');
+  const jsonStatus = $('#json-status');
+  const TREE_LIMIT = 20000; // 이보다 노드가 많으면 접기 없는 텍스트로 표시
+  let jsonValue;
+  let jsonOk = false;
+  const jsonMode = seg('#json-mode', 'mode', () => jsonRender());
+
+  const sortKeys = (v) => {
+    if (Array.isArray(v)) return v.map(sortKeys);
+    if (v && typeof v === 'object') {
+      const o = {};
+      Object.keys(v).sort((a, b) => a.localeCompare(b)).forEach((k) => { o[k] = sortKeys(v[k]); });
+      return o;
+    }
+    return v;
+  };
+  const indentStr = () => ($('#json-indent').value === 'tab' ? '\t' : Number($('#json-indent').value));
+  const jsonText = () => {
+    const v = $('#json-sort').checked ? sortKeys(jsonValue) : jsonValue;
+    return jsonMode() === 'minify' ? JSON.stringify(v) : JSON.stringify(v, null, indentStr());
+  };
+  const countNodes = (v, max) => {
+    let n = 0;
+    const stack = [v];
+    while (stack.length && n <= max) {
+      const x = stack.pop();
+      n++;
+      if (x && typeof x === 'object') for (const k in x) stack.push(x[k]);
+    }
+    return n;
+  };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  /** 접고 펼 수 있는 트리 */
+  const buildTree = (v, key, last) => {
+    const line = el('div', 'jn');
+    const prefix = () => { if (key != null) { line.append(el('span', 'jk', JSON.stringify(key)), el('span', 'jp', ': ')); } };
+    if (v && typeof v === 'object') {
+      const isArr = Array.isArray(v);
+      const keys = Object.keys(v);
+      const tog = el('button', 'jt', '▾');
+      tog.type = 'button';
+      tog.setAttribute('aria-label', '접기/펼치기');
+      line.append(tog);
+      prefix();
+      line.append(el('span', 'jp', isArr ? '[' : '{'));
+      if (!keys.length) { line.append(el('span', 'jp', (isArr ? ']' : '}') + (last ? '' : ','))); tog.style.visibility = 'hidden'; return line; }
+      line.append(el('span', 'jsum', ` ${isArr ? `${keys.length}개 항목` : `${keys.length}개 키`} … ${isArr ? ']' : '}'}${last ? '' : ','}`));
+      const body = el('div', 'jc');
+      keys.forEach((k, i) => body.append(buildTree(v[k], isArr ? null : k, i === keys.length - 1)));
+      line.append(body, el('span', 'jp jclose', (isArr ? ']' : '}') + (last ? '' : ',')));
+      return line;
+    }
+    line.append(el('span', 'jt-space', ''));
+    prefix();
+    const cls = typeof v === 'string' ? 'js' : typeof v === 'number' ? 'jnum' : 'jb';
+    line.append(el('span', cls, JSON.stringify(v)), el('span', 'jp', last ? '' : ','));
+    return line;
+  };
+  /** JSON 문법을 따라가며 처음 틀린 위치(문자 인덱스)를 찾음. 브라우저 오류 메시지에 위치가 없을 때 사용 */
+  const findJsonError = (src) => {
+    let i = 0;
+    const fail = () => { throw i; };
+    const ws = () => { while (i < src.length && ' \t\n\r'.includes(src[i])) i++; };
+    const str = () => {
+      i++;
+      while (i < src.length) {
+        const c = src[i];
+        if (c === '"') { i++; return; }
+        if (c === '\\') {
+          const n = src[i + 1];
+          if (n && '"\\/bfnrt'.includes(n)) i += 2;
+          else if (n === 'u' && /^[0-9a-fA-F]{4}$/.test(src.substr(i + 2, 4))) i += 6;
+          else { i++; fail(); }
+          continue;
+        }
+        if (c < ' ') fail();
+        i++;
+      }
+      fail();
+    };
+    const value = () => {
+      ws();
+      const c = src[i];
+      if (c === '{' || c === '[') {
+        const close = c === '{' ? '}' : ']';
+        i++; ws();
+        if (src[i] === close) { i++; return; }
+        for (;;) {
+          ws();
+          if (c === '{') { if (src[i] !== '"') fail(); str(); ws(); if (src[i] !== ':') fail(); i++; }
+          value(); ws();
+          if (src[i] === ',') { i++; continue; }
+          if (src[i] === close) { i++; return; }
+          fail();
+        }
+      }
+      if (c === '"') { str(); return; }
+      const num = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/.exec(src.slice(i, i + 400));
+      if (num && num[0] !== '-') { i += num[0].length; return; }
+      for (const lit of ['true', 'false', 'null']) if (src.startsWith(lit, i)) { i += lit.length; return; }
+      fail();
+    };
+    try { value(); ws(); if (i < src.length) fail(); return null; } catch (pos) { return typeof pos === 'number' ? pos : null; }
+  };
+  /** JSON.parse 오류 위치 → 줄·칸 */
+  const jsonErrorAt = (msg, src) => {
+    const m = /line (\d+) column (\d+)/i.exec(msg);
+    if (m) return { line: +m[1], col: +m[2] };
+    const p = /position (\d+)/i.exec(msg);
+    const pos = p ? +p[1] : findJsonError(src);
+    if (pos == null) return null;
+    const before = src.slice(0, pos).split('\n');
+    return { line: before.length, col: before[before.length - 1].length + 1 };
+  };
+  const jsonRender = () => {
+    const src = jsonIn.value.replace(/^\uFEFF/, '');
+    jsonView.innerHTML = '';
+    $('#json-info').textContent = '';
+    if (!src.trim()) {
+      jsonOk = false;
+      jsonStatus.textContent = '';
+      jsonView.innerHTML = '<div class="empty">JSON을 입력하면 보기 좋게 정리됩니다</div>';
+      return;
+    }
+    try {
+      jsonValue = JSON.parse(src);
+      jsonOk = true;
+    } catch (e) {
+      jsonOk = false;
+      const at = jsonErrorAt(e.message, src);
+      jsonStatus.className = 'b64-status err';
+      jsonStatus.textContent = `JSON 형식이 올바르지 않습니다${at ? ` · ${at.line}번째 줄 ${at.col}번째 글자` : ''}`;
+      jsonStatus.title = e.message;
+      jsonView.innerHTML = '<div class="empty">오류를 고치면 결과가 표시됩니다</div>';
+      return;
+    }
+    const text = jsonText();
+    jsonStatus.title = '';
+    jsonStatus.className = 'b64-status json-ok';
+    jsonStatus.textContent = '올바른 JSON입니다';
+    $('#json-info').textContent = `${U.fmtNum(text.length, 0)}자 · ${U.fmtBytes(enc.encode(text).length)}`;
+    const v = $('#json-sort').checked ? sortKeys(jsonValue) : jsonValue;
+    if (jsonMode() === 'minify' || countNodes(v, TREE_LIMIT) > TREE_LIMIT) {
+      jsonView.textContent = text;
+    } else {
+      jsonView.append(buildTree(v, null, true));
+    }
+  };
+  let jsonTimer;
+  jsonIn.addEventListener('input', () => { clearTimeout(jsonTimer); jsonTimer = setTimeout(jsonRender, jsonIn.value.length > 300000 ? 300 : 80); });
+  ['#json-indent', '#json-sort'].forEach((s2) => $(s2).addEventListener('change', jsonRender));
+  jsonView.addEventListener('click', (e) => {
+    const t = e.target.closest('.jt');
+    if (t) t.parentElement.classList.toggle('collapsed');
+  });
+  $('#json-expand').addEventListener('click', () => U.$$('.jn.collapsed', jsonView).forEach((n) => n.classList.remove('collapsed')));
+  $('#json-collapse').addEventListener('click', () => {
+    // 맨 바깥은 펼친 채로 두고 그 아래 단계부터 접기
+    U.$$('.jn', jsonView).forEach((n) => { if (n.querySelector(':scope > .jc') && n.parentElement !== jsonView) n.classList.add('collapsed'); });
+  });
+  $('#json-copy').addEventListener('click', () => (jsonOk ? U.copy(jsonText()) : U.toast('올바른 JSON을 먼저 입력하세요', 'error')));
+  $('#json-clear').addEventListener('click', () => { jsonIn.value = ''; jsonRender(); jsonIn.focus(); });
+
+  /* ==========================================================
+     bcrypt (웹 워커에서 계산)
+     ========================================================== */
+  let bcWorker = null;
+  let bcSeq = 0;
+  const bcPending = new Map();
+  const bcCall = (msg) => {
+    if (!bcWorker) {
+      bcWorker = new Worker($('[data-panel="bcrypt"][data-worker]').dataset.worker);
+      bcWorker.onmessage = (e) => { const p = bcPending.get(e.data.id); if (p) { bcPending.delete(e.data.id); p(e.data); } };
+      bcWorker.onerror = () => { bcPending.forEach((p) => p({ ok: false, error: 'worker' })); bcPending.clear(); bcWorker = null; };
+    }
+    const id = ++bcSeq;
+    return new Promise((resolve) => { bcPending.set(id, resolve); bcWorker.postMessage({ id, ...msg }); });
+  };
+  U.$$('[data-reveal]').forEach((b) => b.addEventListener('click', () => {
+    const inp = $(b.dataset.reveal);
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+  }));
+  const bcPw = $('#bc-pw');
+  bcPw.addEventListener('input', () => {
+    const n = enc.encode(bcPw.value).length;
+    $('#bc-pw-hint').textContent = n > 72 ? `bcrypt는 앞의 72바이트까지만 씁니다 (지금 ${n}바이트). 그 뒤는 무시됩니다.` : '';
+  });
+  const bcGenerate = (btn) => U.busy(btn, async () => {
+    const pw = bcPw.value;
+    if (!pw) U.fail('비밀번호를 입력하세요');
+    const cost = Number($('#bc-cost').value);
+    const r = await bcCall({ op: 'hash', password: pw, cost, prefix: $('#bc-prefix').value });
+    if (!r.ok) U.fail('해시를 만들지 못했습니다');
+    const out = $('#bc-out');
+    out.innerHTML = '';
+    out.appendChild(outLine(r.hash, { key: '해시' }));
+    const user = $('#bc-user').value.trim();
+    if (user) {
+      if (/[:\s]/.test(user)) U.toast('사용자 이름에는 콜론(:)이나 공백을 쓸 수 없습니다', 'error');
+      else out.appendChild(outLine(`${user}:${r.hash}`, { key: '.htpasswd' }));
+    }
+    $('#bc-info').textContent = `비용 ${cost} · 계산 ${(r.ms / 1000).toFixed(2)}초. 같은 비밀번호라도 만들 때마다 솔트가 달라 결과가 바뀝니다.`;
+  });
+  $('#bc-gen').addEventListener('click', (e) => bcGenerate(e.currentTarget));
+  [bcPw, $('#bc-user')].forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') bcGenerate($('#bc-gen')); }));
+  const bcVerify = (btn) => U.busy(btn, async () => {
+    const pw = $('#bc-vpw').value;
+    let hash = $('#bc-vhash').value.trim();
+    if (hash.includes(':')) hash = hash.slice(hash.lastIndexOf(':') + 1).trim(); // user:hash 형태
+    const box = $('#bc-vresult');
+    box.innerHTML = '';
+    if (!pw || !hash) U.fail('비밀번호와 해시를 모두 입력하세요');
+    if (!/^\$2[abxy]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(hash)) {
+      box.innerHTML = '<span class="badge bad">bcrypt 해시 형식이 아닙니다</span>';
+      return;
+    }
+    const r = await bcCall({ op: 'compare', password: pw, hash });
+    if (!r.ok) U.fail('확인하지 못했습니다');
+    box.innerHTML = r.match
+      ? '<div class="bc-verdict"><span class="badge ok">일치합니다</span></div>'
+      : '<div class="bc-verdict"><span class="badge bad">일치하지 않습니다</span></div>';
+  });
+  $('#bc-verify').addEventListener('click', (e) => bcVerify(e.currentTarget));
+  [$('#bc-vpw'), $('#bc-vhash')].forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') bcVerify($('#bc-verify')); }));
+
+  /* ==========================================================
+     QR 코드 (만들기: qrcode-generator / 읽기: BarcodeDetector 또는 jsQR)
+     QR 라이브러리는 이 탭을 처음 열 때 불러옵니다.
+     ========================================================== */
+  const qrRoot = $('#qr');
+  const scriptCache = {};
+  const loadScript = (src) => (scriptCache[src] ||= new Promise((resolve, reject) => {
+    const s2 = document.createElement('script');
+    s2.src = src;
+    s2.onload = resolve;
+    s2.onerror = () => { delete scriptCache[src]; reject(Object.assign(new Error('라이브러리를 불러오지 못했습니다'), { userMessage: '라이브러리를 불러오지 못했습니다. 새로고침해 보세요' })); };
+    document.head.appendChild(s2);
+  }));
+  const qrLib = () => loadScript(qrRoot.dataset.qrcodeSrc).then(() => {
+    window.qrcode.stringToBytes = window.qrcode.stringToBytesFuncs['UTF-8']; // 한글 등 UTF-8
+    return window.qrcode;
+  });
+
+  let qrModeNow = 'make';
+  const qrMode = seg('#qr-mode', 'mode', (v) => {
+    qrModeNow = v;
+    $('#qr-make').hidden = v !== 'make';
+    $('#qr-read').hidden = v !== 'read';
+    U.$$('[data-qr-make]').forEach((x) => (x.hidden = v !== 'make'));
+  });
+  const setQrMode = (v) => { if (qrMode() !== v) $(`#qr-mode [data-mode="${v}"]`).click(); };
+
+  let qrMatrix = null; // { n, dark(r,c) }
+  const qrCanvas = $('#qr-canvas');
+  const QUIET = 4;
+  const qrMake = async () => {
+    const text = $('#qr-text').value;
+    const btns = ['#qr-copy', '#qr-svg', '#qr-png'].map((x) => $(x));
+    const info = $('#qr-info');
+    qrMatrix = null;
+    btns.forEach((b) => (b.disabled = true));
+    if (!text) {
+      qrCanvas.hidden = true; $('#qr-empty').hidden = false; info.textContent = '';
+      return;
+    }
+    const qrcode = await qrLib();
+    let qr;
+    try {
+      qr = qrcode(0, $('#qr-ecl').value);
+      qr.addData(text, 'Byte');
+      qr.make();
+    } catch {
+      qrCanvas.hidden = true; $('#qr-empty').hidden = false;
+      $('#qr-empty').textContent = '내용이 너무 길어 QR 코드에 담을 수 없습니다. 줄이거나 오류 복원 단계를 낮춰 보세요';
+      info.textContent = '';
+      return;
+    }
+    const n = qr.getModuleCount();
+    qrMatrix = { n, dark: (r, c) => qr.isDark(r, c) };
+    const want = Number($('#qr-size').value);
+    const cell = Math.max(1, Math.floor(want / (n + QUIET * 2)));
+    const size = cell * (n + QUIET * 2);
+    qrCanvas.width = size; qrCanvas.height = size;
+    const g = qrCanvas.getContext('2d');
+    g.fillStyle = $('#qr-bg').value; g.fillRect(0, 0, size, size);
+    g.fillStyle = $('#qr-fg').value;
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect((c + QUIET) * cell, (r + QUIET) * cell, cell, cell);
+    qrCanvas.hidden = false; $('#qr-empty').hidden = true;
+    $('#qr-empty').textContent = '내용을 입력하면 QR 코드가 나타납니다';
+    info.textContent = `${n}×${n} 모듈 · ${size}×${size}px · ${U.fmtBytes(enc.encode(text).length)}`;
+    btns.forEach((b) => (b.disabled = false));
+  };
+  const qrSvg = () => {
+    const { n, dark } = qrMatrix;
+    let d = '';
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (!dark(r, c)) continue;
+        let w = 1;
+        while (c + w < n && dark(r, c + w)) w++;
+        d += `M${c + QUIET} ${r + QUIET}h${w}v1h-${w}z`;
+        c += w - 1;
+      }
+    }
+    const t = n + QUIET * 2;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${t} ${t}" shape-rendering="crispEdges"><rect width="${t}" height="${t}" fill="${$('#qr-bg').value}"/><path d="${d}" fill="${$('#qr-fg').value}"/></svg>`;
+  };
+  let qrTimer;
+  $('#qr-text').addEventListener('input', () => { clearTimeout(qrTimer); qrTimer = setTimeout(() => qrMake().catch((e) => U.toast(e.userMessage || '만들지 못했습니다', 'error')), 120); });
+  ['#qr-ecl', '#qr-size', '#qr-fg', '#qr-bg'].forEach((x) => $(x).addEventListener('input', () => qrMake()));
+  $('#qr-png').addEventListener('click', async () => U.download(await U.canvasToBlob(qrCanvas, 'image/png'), 'qrcode.png'));
+  $('#qr-svg').addEventListener('click', () => U.download(qrSvg(), 'qrcode.svg', 'image/svg+xml'));
+  $('#qr-copy').addEventListener('click', async () => {
+    try {
+      if (!window.ClipboardItem || !navigator.clipboard?.write) throw new Error('unsupported');
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': U.canvasToBlob(qrCanvas, 'image/png') })]);
+      U.toast('QR 코드 이미지를 복사했습니다', 'ok');
+    } catch {
+      U.toast('이 브라우저에서는 이미지를 복사할 수 없습니다. PNG 저장을 이용하세요', 'error');
+    }
+  });
+
+  /* 읽기 */
+  const qrResult = $('#qr-result');
+  const showQrResult = (texts) => {
+    qrResult.innerHTML = '';
+    if (!texts.length) {
+      qrResult.innerHTML = '<div class="empty">QR 코드를 찾지 못했습니다. QR 코드 부분만 크게 잘라서 다시 넣어 보세요</div>';
+      return;
+    }
+    texts.forEach((t) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'stack-sm';
+      let url = null;
+      try { const u = new URL(t.trim()); if (u.protocol === 'http:' || u.protocol === 'https:') url = u; } catch { /* 주소 아님 */ }
+      if (url) {
+        // 실제로 이동할 주소(호스트)를 크게 보여 주고, 자동으로 열지는 않음
+        const box = document.createElement('div');
+        box.className = 'qr-link';
+        box.innerHTML = '<span class="small faint">링크</span><span class="host"></span><a target="_blank" rel="noopener noreferrer nofollow"></a>';
+        $('.host', box).textContent = url.host;
+        const a = $('a', box);
+        a.href = url.href;
+        a.textContent = url.href;
+        wrap.appendChild(box);
+      }
+      const wifi = /^WIFI:/i.test(t) ? parseWifi(t) : null;
+      if (wifi) {
+        const dl = document.createElement('dl');
+        dl.className = 'kv';
+        [['Wi-Fi 이름', wifi.S], ['비밀번호', wifi.P], ['보안', wifi.T]].forEach(([k, v]) => {
+          if (!v) return;
+          dl.append(Object.assign(document.createElement('dt'), { textContent: k }), Object.assign(document.createElement('dd'), { textContent: v }));
+        });
+        wrap.appendChild(dl);
+      }
+      const pre = document.createElement('div');
+      pre.className = 'qr-text';
+      pre.textContent = t;
+      const row = document.createElement('div');
+      row.className = 'cluster';
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn btn-sm';
+      copyBtn.innerHTML = '<span data-icon="copy"></span>내용 복사';
+      copyBtn.addEventListener('click', () => U.copy(t));
+      row.appendChild(copyBtn);
+      wrap.append(pre, row);
+      U.hydrateIcons(wrap);
+      qrResult.appendChild(wrap);
+    });
+  };
+  function parseWifi(t) {
+    const out = {};
+    t.replace(/^WIFI:/i, '').replace(/([STPH]):((?:\\.|[^;])*);/g, (_, k, v) => { out[k] = v.replace(/\\(.)/g, '$1'); return ''; });
+    return out.S ? out : null;
+  }
+  const readQr = (file) => U.busy(null, async () => {
+    setQrMode('read');
+    qrResult.innerHTML = '<div class="empty">읽는 중…</div>';
+    const img = await U.loadImage(file);
+    const cv = $('#qr-read-canvas');
+    const w = img.naturalWidth, h = img.naturalHeight;
+    cv.width = w; cv.height = h;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0);
+    $('#qr-read-img').hidden = false;
+    let found = [];
+    // 1) 브라우저 내장 감지기 (지원하는 경우)
+    if ('BarcodeDetector' in window) {
+      try {
+        const fmts = await window.BarcodeDetector.getSupportedFormats();
+        if (fmts.includes('qr_code')) {
+          const codes = await new window.BarcodeDetector({ formats: ['qr_code'] }).detect(cv);
+          found = codes.map((c) => ({ text: c.rawValue, pts: c.cornerPoints }));
+        }
+      } catch { /* 아래 jsQR 로 */ }
+    }
+    // 2) jsQR (원본 크기 → 안 되면 줄여서 한 번 더)
+    if (!found.length) {
+      await loadScript(qrRoot.dataset.jsqrSrc);
+      const tryAt = (scale) => {
+        const sw = Math.max(1, Math.round(w * scale)), sh = Math.max(1, Math.round(h * scale));
+        let data;
+        if (scale === 1) data = g.getImageData(0, 0, w, h);
+        else {
+          const t2 = document.createElement('canvas');
+          t2.width = sw; t2.height = sh;
+          const tg = t2.getContext('2d', { willReadFrequently: true });
+          tg.drawImage(cv, 0, 0, sw, sh);
+          data = tg.getImageData(0, 0, sw, sh);
+        }
+        const r = window.jsQR(data.data, sw, sh, { inversionAttempts: 'attemptBoth' });
+        if (!r) return null;
+        const L = r.location;
+        return { text: r.data, pts: [L.topLeftCorner, L.topRightCorner, L.bottomRightCorner, L.bottomLeftCorner].map((p) => ({ x: p.x / scale, y: p.y / scale })) };
+      };
+      const big = Math.max(w, h);
+      const scales = [1, ...[1600, 1000, 600].filter((m) => m < big).map((m) => m / big)];
+      for (const sc of scales) { const r = tryAt(sc); if (r) { found = [r]; break; } }
+    }
+    // 찾은 위치 표시
+    g.lineWidth = Math.max(3, Math.round(Math.max(w, h) / 200));
+    g.strokeStyle = '#18a058';
+    found.forEach(({ pts }) => {
+      if (!pts?.length) return;
+      g.beginPath();
+      pts.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
+      g.closePath();
+      g.stroke();
+    });
+    showQrResult(found.map((f) => f.text));
+  });
+  U.dropzone('#qr-drop', ([file]) => readQr(file));
+
+  /* 이미지 붙여넣기(Ctrl+V): 지금 열린 탭에 맞게 전달 */
+  document.addEventListener('paste', (e) => {
+    const file = Array.from(e.clipboardData?.files || []).find((f) => f.type.startsWith('image/'));
+    if (!file) return;
+    if (tabs.current === 'qr') { e.preventDefault(); readQr(file); }
+    else if (tabs.current === 'base64') {
+      e.preventDefault();
+      if (b64Mode() !== 'file') $('#b64-mode [data-mode="file"]').click();
+      encodeFileB64(file);
+    }
+  });
+  tabInit.qr = () => { qrLib().catch(() => {}); };
+  onTab(tabs.current);
 
   // 페이지를 열 때마다 새 값 생성. 뒤로/앞으로 가기로 캐시된 페이지가 복원될 때도 새로 만듦.
   const freshValues = () => { rdGenerate(); osGenerate(); };

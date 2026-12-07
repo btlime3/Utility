@@ -18,10 +18,9 @@ VENDOR_SCRIPTS: dict[str, list[str]] = {
     "pdf-lib": ["vendor/pdf-lib.min.js"],
     "pdfjs": ["vendor/pdf.min.js"],
     "jszip": ["vendor/jszip.min.js"],
-    "qrcode": ["vendor/qrcode.js"],  # QR 만들기
-    "jsqr": ["vendor/jsQR.js"],  # QR 읽기
-    # bcryptjs(vendor/bcrypt.js)는 화면이 멈추지 않도록 웹 워커(js/workers/bcrypt.js)에서만 불러옵니다.
 }
+# 텍스트 페이지의 vendor/qrcode.js · vendor/jsQR.js 는 QR 탭을 열 때 불러오고,
+# vendor/bcrypt.js 는 화면이 멈추지 않도록 웹 워커(js/workers/bcrypt.js) 안에서만 불러옵니다.
 
 
 @dataclass(frozen=True)
@@ -101,13 +100,18 @@ APPS: list[App] = [
     ),
     App(
         "text", "텍스트", "텍스트",
-        "해시, Base64 변환, 난수와 OpenSSL 방식 랜덤 값을 만듭니다.",
+        "글자 수, JSON 정리, Base64, 해시·bcrypt, 난수, QR 코드를 한 곳에서.",
         (
-            Feature("hash", "해시"),
+            Feature("count", "글자 수"),
+            Feature("json", "JSON 보기"),
             Feature("base64", "Base64"),
+            Feature("hash", "해시"),
+            Feature("bcrypt", "bcrypt"),
             Feature("random", "난수"),
             Feature("openssl", "OpenSSL rand"),
+            Feature("qr", "QR 코드"),
         ),
+        css=True,
     ),
 ]
 
