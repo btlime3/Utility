@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+# 로컬 개발 도구 설정 · 비밀 값은 올리지 않음
+.claude/
+.env
+.env.*
+*.log
