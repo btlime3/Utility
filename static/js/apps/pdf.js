@@ -1,23 +1,27 @@
 /* ==========================================================
    PDF 편집 — 한 화면 작업 공간
+   왼쪽: 파일 목록 + 크게 보기 / 오른쪽: 페이지 격자
    여러 PDF/이미지를 올려 페이지 단위로 선택·회전·삭제·순서 변경 후
-   병합 / 분할 / 페이지 추출 / 이미지로 저장 합니다.
+   병합 / 분할 / 페이지 추출 / 이미지로 저장 / 암호 걸기 를 합니다.
+   암호가 걸린 PDF 는 암호를 입력해 열면, 저장 결과가 암호 없는 PDF 가 됩니다.
    ========================================================== */
 (() => {
   'use strict';
   const { PDFDocument, degrees } = PDFLib;
   const { $, $$ } = U;
 
-  // 파일마다 다른 테두리 색 (선택 표시용 파란색과 겹치지 않게)
-  const COLORS = ['#e5484d', '#12a594', '#e08a00', '#8e4ec6', '#d6409f', '#46a758', '#978365', '#00a2c7'];
+  // 파일 구분 배지 색 (흰 글자가 잘 보이는 진한 색 · 선택 표시용 파란색과 겹치지 않게)
+  const COLORS = ['#d9343a', '#0f8a7e', '#b45f06', '#7b3fbf', '#c02f7e', '#2f8a3c', '#6b5a43', '#0e7490'];
   const A4 = [595.28, 841.89]; // pt
   const A4_MARGIN = 28; // pt (약 1cm)
+  const THUMB_W = 200; // 썸네일 렌더 너비 (CSS px)
+  const GAP_X = 18, GAP_Y = 22; // pdf.css 의 .pw-grid 간격과 같게
 
   const zone = $('#pw-drop');
   const work = $('#pw-work');
   const grid = $('#pw-grid');
   const stage = $('#pw-stage');
-  const chipsEl = $('#pw-chips');
+  const filesEl = $('#pw-files');
   const overlay = $('#pw-overlay');
   const marquee = $('#pw-marquee');
   const insertBar = $('#pw-insert');
@@ -25,11 +29,13 @@
   const sortSel = $('#pw-sort');
   const splitInput = $('#pw-split-ranges');
   const extInput = $('#pw-ext-range');
+  const pvStage = $('#pw-pv-stage');
 
   /**
    * 원본 파일
-   * @type {{id:number, seq:number, kind:'pdf'|'image', name:string, base:string, color:string,
-   *         file:File, pdf?:any, lib?:any, w?:number, h?:number, count:number, include:boolean, removed:boolean}[]}
+   * @type {{id:number, seq:number, kind:'pdf'|'image', name:string, base:string, color:string, file:File,
+   *         pdf?:any, lib?:any, w?:number, h?:number, count:number, include:boolean, removed:boolean,
+   *         locked?:boolean, bytes?:ArrayBuffer, unlocking?:boolean, error?:string, decrypted?:boolean}[]}
    */
   const sources = [];
   const srcById = new Map();
@@ -56,6 +62,7 @@
   const isImgFile = (f) => f.type.startsWith('image/');
   const norm = (deg) => ((deg % 360) + 360) % 360;
   const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '_').trim();
+  const typing = (el) => !!el?.closest?.('input, textarea, select, [contenteditable="true"]');
 
   /* ======================= 파일 불러오기 ======================= */
   const dz = U.dropzone(zone, addFiles, { paste: true });
@@ -66,17 +73,21 @@
     if (ok.length < files.length) U.toast(`${files.length - ok.length}개 파일은 PDF나 이미지가 아니라서 제외했습니다`);
     if (!ok.length) return;
     let added = 0;
+    let locked = 0;
     for (const f of ok) {
       loadingName = f.name;
-      renderFiles();
+      render();
       try {
         const src = isPdfFile(f) ? await openPdf(f) : await openImage(f);
-        commit();
-        sources.push(src);
-        srcById.set(src.id, src);
-        for (let i = 0; i < src.count; i++) pages.push({ uid: ++uidSeq, src: src.id, index: i, rot: 0 });
-        if (sortMode === 'name' || sortMode === 'name-desc') applySort(sortMode);
-        added++;
+        if (src.locked) {
+          sources.push(src);
+          srcById.set(src.id, src);
+          locked++;
+        } else {
+          commit();
+          addSource(src);
+          added++;
+        }
       } catch (e) {
         console.error(e);
         U.toast(`${f.name}: ${e?.userMessage || '파일을 열 수 없습니다'}`, 'error', 4500);
@@ -84,7 +95,19 @@
       loadingName = '';
       render();
     }
-    if (added) U.toast(`${added}개 파일을 추가했습니다`, 'ok');
+    if (locked) {
+      U.toast(locked > 1 ? `암호가 걸린 PDF가 ${locked}개 있습니다. 파일 목록에서 암호를 입력하세요` : '암호가 걸린 PDF입니다. 파일 목록에서 암호를 입력하세요', 'info', 4000);
+      if (matchMedia('(hover: hover)').matches) focusUnlock(); // 휴대폰에서는 키보드가 갑자기 뜨지 않게
+    } else if (added) U.toast(`${added}개 파일을 추가했습니다`, 'ok');
+  }
+
+  /** 열린 원본의 페이지를 작업 공간에 넣기 */
+  function addSource(src) {
+    if (!srcById.has(src.id)) { sources.push(src); srcById.set(src.id, src); }
+    const first = uidSeq + 1;
+    for (let i = 0; i < src.count; i++) pages.push({ uid: ++uidSeq, src: src.id, index: i, rot: 0 });
+    if (sortMode !== 'custom') applySort(sortMode);
+    if (pvUid == null || !pageByUid(pvUid)) pvUid = first;
   }
 
   function newSource(f, kind) {
@@ -97,18 +120,61 @@
 
   async function openPdf(f) {
     const bytes = await f.arrayBuffer();
-    const lib = await U.pdfLibOpen(bytes); // 암호화·손상 여부를 미리 확인
-    const pdf = await U.pdfjsOpen(bytes);
+    let pdf;
+    try {
+      pdf = await U.pdfjsOpen(bytes);
+    } catch (e) {
+      // 열기 암호가 있는 PDF → 목록에 '잠김'으로 두고 암호를 받음
+      if (e.passwordNeeded || e.passwordWrong) return Object.assign(newSource(f, 'pdf'), { locked: true, bytes });
+      throw e;
+    }
+    // 열기 암호 없이 권한만 제한된(암호화된) PDF 는 빈 암호로 복호화해서 엶
+    let encrypted = false;
+    try { encrypted = !!(await pdf.getMetadata()).info?.EncryptFilterName; } catch { /* 정보가 없으면 무시 */ }
+    const lib = await U.pdfLibOpen(bytes, encrypted ? '' : undefined);
     const count = Math.min(lib.getPageCount(), pdf.numPages);
     if (!count) U.fail('페이지가 없는 PDF입니다');
-    return Object.assign(newSource(f, 'pdf'), { lib, pdf, count });
+    return Object.assign(newSource(f, 'pdf'), { lib, pdf, count, decrypted: encrypted });
   }
 
   async function openImage(f) {
     const img = await U.loadImage(f);
     const src = Object.assign(newSource(f, 'image'), { w: img.naturalWidth, h: img.naturalHeight, count: 1 });
-    await storeThumb(`${src.id}:0`, scaledCanvas(img, img.naturalWidth, img.naturalHeight, thumbWidth()), thumbWidth());
+    await storeThumb(`${src.id}:0`, scaledCanvas(img, img.naturalWidth, img.naturalHeight, THUMB_W));
     return src;
+  }
+
+  /** 잠긴 PDF 를 암호로 열기 */
+  async function unlock(s, password) {
+    if (s.unlocking) return;
+    if (!password) { s.error = '암호를 입력하세요'; renderFiles(); focusUnlock(s.id); return; }
+    s.unlocking = true;
+    s.error = '';
+    renderFiles();
+    try {
+      const pdf = await U.pdfjsOpen(s.bytes, password);
+      const lib = await U.pdfLibOpen(s.bytes, password);
+      const count = Math.min(lib.getPageCount(), pdf.numPages);
+      if (!count) U.fail('페이지가 없는 PDF입니다');
+      commit();
+      Object.assign(s, { pdf, lib, count, locked: false, bytes: null, decrypted: true });
+      addSource(s);
+      U.toast(`${s.name} 암호를 풀었습니다 · 저장하면 암호 없이 저장됩니다`, 'ok', 3500);
+    } catch (e) {
+      if (!e.passwordWrong && !e.passwordNeeded) console.error(e);
+      s.error = e.passwordWrong || e.passwordNeeded ? '암호가 맞지 않습니다' : e.userMessage || 'PDF를 열 수 없습니다';
+    } finally {
+      s.unlocking = false;
+      render();
+      if (s.locked) focusUnlock(s.id, true);
+    }
+  }
+
+  function focusUnlock(id, select = false) {
+    const input = id != null ? $(`.pw-file[data-src="${id}"] .pw-unlock input`, filesEl) : $('.pw-unlock input', filesEl);
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    if (select) input.select();
   }
 
   /* 파일 끌어다 놓기: 작업 공간 어디에 놓아도 추가 */
@@ -133,13 +199,11 @@
   });
 
   /* ======================= 썸네일 ======================= */
-  const thumbs = new Map(); // key → { url, w }
+  const thumbs = new Map(); // key → url
   const inflight = new Map();
-  const visible = new Set();
   const queue = [];
   const queued = new Set();
   let active = 0;
-  const thumbWidth = () => Number($('#pw-size').value) || 150;
 
   function scaledCanvas(src, w, h, cssWidth) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -154,29 +218,24 @@
     return c;
   }
 
-  async function storeThumb(key, canvas, w) {
+  async function storeThumb(key, canvas) {
     const blob = await U.canvasToBlob(canvas, 'image/jpeg', 0.85);
     canvas.width = canvas.height = 0;
     const old = thumbs.get(key);
-    if (old) URL.revokeObjectURL(old.url);
-    thumbs.set(key, { url: URL.createObjectURL(blob), w });
+    if (old) URL.revokeObjectURL(old);
+    thumbs.set(key, URL.createObjectURL(blob));
   }
 
   function renderThumb(p) {
     const key = keyOf(p);
-    const want = thumbWidth();
-    const have = thumbs.get(key);
-    if (have && have.w >= want * 0.8) return Promise.resolve();
+    if (thumbs.has(key)) { applyThumb(key); return Promise.resolve(); }
     if (inflight.has(key)) return inflight.get(key);
     const s = srcOf(p);
     const job = (async () => {
       let canvas;
-      if (s.kind === 'pdf') canvas = await U.pdfRenderPage(s.pdf, p.index + 1, { width: want });
-      else {
-        const img = await U.loadImage(s.file);
-        canvas = scaledCanvas(img, s.w, s.h, want);
-      }
-      await storeThumb(key, canvas, want);
+      if (s.kind === 'pdf') canvas = await U.pdfRenderPage(s.pdf, p.index + 1, { width: THUMB_W });
+      else canvas = scaledCanvas(await U.loadImage(s.file), s.w, s.h, THUMB_W);
+      await storeThumb(key, canvas);
       applyThumb(key);
     })().finally(() => inflight.delete(key));
     inflight.set(key, job);
@@ -184,14 +243,14 @@
   }
 
   function applyThumb(key) {
-    const t = thumbs.get(key);
-    if (!t) return;
+    const url = thumbs.get(key);
+    if (!url) return;
     for (const p of pages) {
       if (keyOf(p) !== key) continue;
       const el = cards.get(p.uid);
       if (!el) continue;
       const img = $('.pw-img', el);
-      if (img.getAttribute('src') !== t.url) img.src = t.url;
+      if (img.getAttribute('src') !== url) img.src = url;
       el.classList.add('has-thumb');
     }
   }
@@ -220,12 +279,12 @@
   const io = new IntersectionObserver((entries) => {
     for (const en of entries) {
       const uid = Number(en.target.dataset.uid);
-      if (en.isIntersecting) { visible.add(uid); enqueue(uid); } else { visible.delete(uid); dequeue(uid); }
+      if (en.isIntersecting) enqueue(uid); else dequeue(uid);
     }
   }, { rootMargin: '600px 0px' });
 
   /* ======================= 실행 취소 ======================= */
-  const snapshot = () => ({ pages: pages.map((p) => ({ ...p })), removed: new Map(sources.map((s) => [s.id, s.removed])) });
+  const snapshot = () => ({ pages: pages.map((p) => ({ ...p })), removed: new Map(sources.map((s) => [s.id, s.removed])), sortMode });
   /** 페이지 배열을 바꾸기 직전에 호출 */
   function commit() {
     undoStack.push(snapshot());
@@ -234,6 +293,7 @@
   }
   function restore(snap) {
     pages = snap.pages.map((p) => ({ ...p }));
+    sortMode = snap.sortMode;
     sources.forEach((s) => { if (snap.removed.has(s.id)) s.removed = snap.removed.get(s.id); });
     const exist = new Set(pages.map((p) => p.uid));
     [...selected].forEach((u) => { if (!exist.has(u)) selected.delete(u); });
@@ -250,7 +310,7 @@
     restore(redoStack.pop());
   }
 
-  /* ======================= 그리기 ======================= */
+  /* ======================= 페이지 격자 ======================= */
   const cards = new Map(); // uid → element
 
   function makeCard(p) {
@@ -260,9 +320,8 @@
     el.innerHTML = `
       <div class="pw-box"><img class="pw-img" alt="" draggable="false"><span class="pw-spin"></span></div>
       <button type="button" class="pw-check" tabindex="-1" aria-label="선택"><span data-icon="check"></span></button>
-      <button type="button" class="pw-zoom" tabindex="-1" title="크게 보기" aria-label="크게 보기"><span data-icon="eye"></span></button>
       <span class="pw-group"></span>
-      <div class="pw-meta"><b class="pw-pos"></b><span class="pw-src"></span></div>
+      <div class="pw-meta"><b class="pw-pos"></b><span class="pw-badge"><span class="nm"></span><span class="pg"></span></span></div>
       <button type="button" class="pw-cut" tabindex="-1" title="여기서 나누기"><span data-icon="scissors"></span></button>`;
     U.hydrateIcons(el);
     cards.set(p.uid, el);
@@ -305,6 +364,7 @@
       el.style.setProperty('--rot', `${p.rot}deg`);
       el.classList.toggle('is-off', !on);
       el.classList.toggle('is-sel', selected.has(p.uid));
+      el.classList.toggle('is-current', p.uid === pvUid);
       el.classList.toggle('can-cut', on && p.uid !== lastLive);
       el.classList.toggle('cut', splitView && cuts.has(p.uid) && on && p.uid !== lastLive);
       const g = gi.get(p.uid);
@@ -312,13 +372,14 @@
       el.classList.toggle('grp-start', !!g && g[1]);
       if (g && g[1]) $('.pw-group', el).textContent = `${g[0] + 1}번 파일`;
       $('.pw-pos', el).textContent = on ? pos.get(p.uid) : '–';
-      const label = s.kind === 'pdf' ? `${s.name} · p.${p.index + 1}` : s.name;
-      const srcEl = $('.pw-src', el);
-      if (srcEl.textContent !== label) { srcEl.textContent = label; srcEl.title = label; }
-      const t = thumbs.get(keyOf(p));
-      if (t) {
+      const nm = $('.pw-badge .nm', el);
+      if (nm.textContent !== s.base) nm.textContent = s.base;
+      $('.pw-badge .pg', el).textContent = s.kind === 'pdf' ? `p.${p.index + 1}` : '';
+      $('.pw-badge', el).title = s.kind === 'pdf' ? `${s.name} · ${p.index + 1}쪽` : s.name;
+      const url = thumbs.get(keyOf(p));
+      if (url) {
         const img = $('.pw-img', el);
-        if (img.getAttribute('src') !== t.url) img.src = t.url;
+        if (img.getAttribute('src') !== url) img.src = url;
         el.classList.add('has-thumb');
       }
     });
@@ -327,37 +388,242 @@
       io.unobserve(el);
       el.remove();
       cards.delete(uid);
-      visible.delete(uid);
       dequeue(uid);
     }
+    const empty = $('#pw-grid-empty');
+    empty.hidden = pages.length > 0;
+    empty.textContent = sources.some((s) => s.locked && !s.removed) ? '암호를 입력하면 페이지가 여기에 나타납니다' : '표시할 페이지가 없습니다';
   }
 
+  /* ======================= 파일 목록 ======================= */
   function renderFiles() {
+    // 입력 중인 암호 보존
+    const drafts = new Map();
+    $$('.pw-unlock input', filesEl).forEach((i) => drafts.set(i.dataset.src, { v: i.value, f: i === document.activeElement }));
+
     const counts = new Map();
-    pages.forEach((p) => counts.set(p.src, (counts.get(p.src) || 0) + 1));
-    const shown = sources.filter((s) => !s.removed && counts.get(s.id));
-    chipsEl.innerHTML = shown.map((s) => `
-      <div class="pw-chip${s.include ? '' : ' is-off'}" style="--fc:${s.color}" data-src="${s.id}">
-        <label class="pw-chip-main" title="${s.include ? '체크를 풀면 이 파일은 결과에서 빠집니다' : '체크하면 결과에 다시 포함됩니다'}">
-          <input type="checkbox"${s.include ? ' checked' : ''}>
-          <span class="pw-chip-name">${U.escapeHtml(s.name)}</span>
-          <span class="pw-chip-meta">${s.kind === 'image' ? '이미지' : `${counts.get(s.id)}쪽`}</span>
-        </label>
-        <button type="button" class="pw-chip-x" title="이 파일 빼기" aria-label="${U.escapeHtml(s.name)} 빼기"><span data-icon="x"></span></button>
-      </div>`).join('') + (loadingName
-      ? `<div class="pw-chip is-loading"><span class="pw-spin"></span><span class="pw-chip-name">${U.escapeHtml(loadingName)}</span><span class="pw-chip-meta">불러오는 중…</span></div>`
+    const first = new Map();
+    pages.forEach((p, i) => {
+      counts.set(p.src, (counts.get(p.src) || 0) + 1);
+      if (!first.has(p.src)) first.set(p.src, i);
+    });
+    const shown = sources
+      .filter((s) => !s.removed && (s.locked || counts.get(s.id)))
+      .sort((a, b) => (first.has(a.id) ? first.get(a.id) : 1e9 + a.seq) - (first.has(b.id) ? first.get(b.id) : 1e9 + b.seq));
+
+    filesEl.innerHTML = shown.map((s) => {
+      const name = U.escapeHtml(s.name);
+      const x = `<button type="button" class="pw-file-x" title="이 파일 빼기" aria-label="${name} 빼기"><span data-icon="x"></span></button>`;
+      if (s.locked) {
+        return `<div class="pw-file is-locked" style="--fc:${s.color}" data-src="${s.id}">
+          <span class="pw-file-lock" data-icon="lock"></span>
+          <div class="pw-file-body"><span class="pw-file-name" title="${name}">${name}</span><span class="pw-file-meta">암호가 걸려 있습니다</span></div>
+          ${x}
+          <form class="pw-unlock" data-src="${s.id}">
+            <input class="input" type="password" data-src="${s.id}" placeholder="PDF 암호" autocomplete="off" spellcheck="false" aria-label="${name} 암호"${s.unlocking ? ' disabled' : ''}>
+            <button type="submit" class="btn btn-sm btn-primary"${s.unlocking ? ' disabled' : ''}>${s.unlocking ? '여는 중…' : '열기'}</button>
+          </form>
+          ${s.error ? `<p class="pw-unlock-err">${U.escapeHtml(s.error)}</p>` : ''}
+        </div>`;
+      }
+      const meta = s.kind === 'image' ? '이미지' : `${counts.get(s.id)}쪽`;
+      return `<div class="pw-file${s.include ? '' : ' is-off'}" style="--fc:${s.color}" data-src="${s.id}">
+        <input type="checkbox" class="pw-file-check"${s.include ? ' checked' : ''} title="${s.include ? '체크를 풀면 이 파일은 결과에서 빠집니다' : '체크하면 결과에 다시 포함됩니다'}" aria-label="${name} 포함">
+        <button type="button" class="pw-file-body" title="${name} — 첫 페이지 보기">
+          <span class="pw-file-name"><span class="pw-dot"></span>${name}</span>
+          <span class="pw-file-meta">${meta}${s.decrypted ? ' · <span class="pw-file-ok">암호 해제됨 · 저장하면 암호 없이 저장됩니다</span>' : ''}</span>
+        </button>
+        ${x}
+      </div>`;
+    }).join('') + (loadingName
+      ? `<div class="pw-file is-loading"><span class="pw-spin"></span><div class="pw-file-body"><span class="pw-file-name">${U.escapeHtml(loadingName)}</span><span class="pw-file-meta">불러오는 중…</span></div></div>`
       : '');
-    U.hydrateIcons(chipsEl);
+    U.hydrateIcons(filesEl);
+    $('#pw-file-count').textContent = shown.length ? shown.length : '';
     sortSel.value = sortMode;
+
+    drafts.forEach((d, id) => {
+      const i = $(`.pw-unlock input[data-src="${id}"]`, filesEl);
+      if (!i) return;
+      i.value = d.v;
+      if (d.f) i.focus({ preventScroll: true });
+    });
   }
 
+  filesEl.addEventListener('change', (e) => {
+    if (!e.target.matches('.pw-file-check')) return;
+    const s = srcById.get(Number(e.target.closest('[data-src]').dataset.src));
+    s.include = e.target.checked;
+    if (!s.include) pages.forEach((p) => { if (p.src === s.id) selected.delete(p.uid); });
+    render();
+  });
+  filesEl.addEventListener('click', (e) => {
+    const row = e.target.closest('.pw-file[data-src]');
+    if (!row) return;
+    const s = srcById.get(Number(row.dataset.src));
+    if (e.target.closest('.pw-file-x')) {
+      if (s.locked) { s.removed = true; render(); return; }
+      commit();
+      s.removed = true;
+      pages = pages.filter((p) => p.src !== s.id);
+      [...selected].forEach((u) => { if (!pageByUid(u)) selected.delete(u); });
+      render();
+      U.toast(`${s.name}을(를) 뺐습니다 · Ctrl+Z로 되돌리기`);
+    } else if (e.target.closest('button.pw-file-body')) {
+      const p = pages.find((x) => x.src === s.id);
+      if (p) showPage(p.uid, { scroll: true });
+    }
+  });
+  filesEl.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const form = e.target.closest('.pw-unlock');
+    if (!form) return;
+    const s = srcById.get(Number(form.dataset.src));
+    unlock(s, $('input', form).value);
+  });
+
+  function applySort(kind) {
+    const cmp = {
+      arrival: (a, b) => a.seq - b.seq,
+      name: (a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }) || a.seq - b.seq,
+      'name-desc': (a, b) => b.name.localeCompare(a.name, 'ko', { numeric: true }) || a.seq - b.seq,
+    }[kind];
+    if (!cmp) return;
+    const rank = new Map(sources.slice().sort(cmp).map((s, i) => [s.id, i]));
+    pages = pages.slice().sort((a, b) => rank.get(a.src) - rank.get(b.src)); // 같은 파일 안의 순서는 유지
+  }
+  sortSel.addEventListener('change', () => {
+    commit();
+    sortMode = sortSel.value;
+    applySort(sortMode);
+    render();
+  });
+  const markCustom = () => { if (sortMode !== 'custom') sortMode = 'custom'; };
+
+  /* ======================= 크게 보기 (왼쪽) ======================= */
+  let pvUid = null;
+  let pvKey = '';
+  let pvToken = 0;
+  let pvLastIdx = 0;
+
+  /** uid 페이지를 왼쪽 미리보기에 표시 */
+  function showPage(uid, { scroll = false } = {}) {
+    if (!pageByUid(uid)) return;
+    pvUid = uid;
+    for (const [u, el] of cards) el.classList.toggle('is-current', u === uid);
+    renderPreview();
+    if (scroll) cards.get(uid)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  function stepPreview(d) {
+    const i = pages.findIndex((p) => p.uid === pvUid);
+    const j = i + d;
+    if (i < 0 || j < 0 || j >= pages.length) return;
+    showPage(pages[j].uid, { scroll: true });
+  }
+
+  function renderPreview() {
+    if (!pages.length) {
+      pvUid = null;
+      pvKey = '';
+      pvStage.innerHTML = '<p class="pw-pv-empty">페이지를 클릭하면 여기에 크게 보입니다</p>';
+      $('#pw-pv-title').innerHTML = '';
+      $('#pw-pv-pos').textContent = '';
+      ['#pw-pv-prev', '#pw-pv-next', '#pw-pv-rot-l', '#pw-pv-rot-r'].forEach((s) => { $(s).disabled = true; });
+      return;
+    }
+    let idx = pages.findIndex((p) => p.uid === pvUid);
+    if (idx < 0) { // 보던 페이지가 지워졌으면 가까운 페이지로
+      idx = Math.min(pvLastIdx, pages.length - 1);
+      pvUid = pages[idx].uid;
+      for (const [u, el] of cards) el.classList.toggle('is-current', u === pvUid);
+    }
+    pvLastIdx = idx;
+    const p = pages[idx];
+    const s = srcOf(p);
+    const ls = live();
+    const m = ls.findIndex((x) => x.uid === p.uid);
+
+    $('#pw-pv-title').innerHTML = `<span class="pw-badge" style="--fc:${s.color}"><span class="nm"></span><span class="pg"></span></span>`;
+    $('#pw-pv-title .nm').textContent = s.name;
+    $('#pw-pv-title .pg').textContent = s.kind === 'pdf' ? `p.${p.index + 1}` : '';
+    $('#pw-pv-pos').textContent = m >= 0 ? `전체 ${ls.length}쪽 중 ${m + 1}번째` : '결과에서 빠진 파일의 페이지';
+    $('#pw-pv-prev').disabled = idx === 0;
+    $('#pw-pv-next').disabled = idx === pages.length - 1;
+    $('#pw-pv-rot-l').disabled = $('#pw-pv-rot-r').disabled = false;
+
+    const W = Math.max(80, pvStage.clientWidth - 24);
+    const H = Math.max(120, pvStage.clientHeight - 24);
+    const key = `${keyOf(p)}|${p.rot}|${W}x${H}`;
+    if (key === pvKey) return;
+    pvKey = key;
+    const token = ++pvToken;
+    if (!pvStage.querySelector('canvas')) pvStage.innerHTML = '<span class="pw-spin"></span>';
+    drawPreview(p, s, W, H).then((canvas) => {
+      if (token !== pvToken) return;
+      pvStage.replaceChildren(canvas);
+    }).catch((e) => {
+      console.error(e);
+      if (token === pvToken) { pvKey = ''; pvStage.innerHTML = '<p class="pw-pv-empty">미리보기를 그리지 못했습니다</p>'; }
+    });
+  }
+
+  async function drawPreview(p, s, W, H) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let canvas;
+    if (s.kind === 'pdf') {
+      const pg = await s.pdf.getPage(p.index + 1);
+      const vp = pg.getViewport({ scale: 1, rotation: norm(pg.rotate + p.rot) });
+      const scale = Math.min(W / vp.width, H / vp.height);
+      canvas = await U.pdfRenderPage(s.pdf, p.index + 1, { scale: scale * dpr, rotation: p.rot });
+    } else {
+      const img = await U.loadImage(s.file);
+      const swap = p.rot % 180 !== 0;
+      const fw = swap ? s.h : s.w, fh = swap ? s.w : s.h;
+      const scale = Math.min(1, W / fw, H / fh) * dpr;
+      canvas = rotatedCanvas(img, Math.max(1, Math.round(s.w * scale)), Math.max(1, Math.round(s.h * scale)), p.rot, true);
+    }
+    canvas.style.width = `${canvas.width / dpr}px`;
+    canvas.style.height = `${canvas.height / dpr}px`;
+    return canvas;
+  }
+
+  let pvResizeTimer = 0;
+  new ResizeObserver(() => {
+    clearTimeout(pvResizeTimer);
+    pvResizeTimer = setTimeout(() => { if (pages.length) renderPreview(); }, 120);
+  }).observe(pvStage);
+
+  function rotatePreviewPage(delta) {
+    const p = pageByUid(pvUid);
+    if (!p) return;
+    commit();
+    p.rot = norm(p.rot + delta);
+    render();
+  }
+  $('#pw-pv-prev').addEventListener('click', () => stepPreview(-1));
+  $('#pw-pv-next').addEventListener('click', () => stepPreview(1));
+  $('#pw-pv-rot-l').addEventListener('click', () => rotatePreviewPage(-90));
+  $('#pw-pv-rot-r').addEventListener('click', () => rotatePreviewPage(90));
+
+  // 왼쪽 패널은 상단 도구 막대 바로 아래에 붙어 있도록 높이를 맞춤
+  const setSideTop = () => {
+    const cs = getComputedStyle(toolbar);
+    const top = cs.position === 'sticky' ? (parseFloat(cs.top) || 0) + toolbar.offsetHeight + 12 : 76;
+    work.style.setProperty('--pw-side-top', `${Math.round(top)}px`);
+  };
+  new ResizeObserver(setSideTop).observe(toolbar);
+  window.addEventListener('resize', setSideTop);
+
+  /* ======================= 그리기 ======================= */
   function render() {
-    const any = pages.length > 0 || !!loadingName;
+    const any = pages.length > 0 || !!loadingName || sources.some((s) => s.locked && !s.removed);
     zone.hidden = any;
     work.hidden = !any;
     renderFiles();
     renderGrid();
     renderStatus();
+    renderPreview();
+    setSideTop();
   }
 
   /** 선택만 바뀌었을 때 (드래그 선택 중 등) 가볍게 갱신 */
@@ -393,7 +659,8 @@
     // 병합
     const one = srcIds.size === 1 ? srcById.get([...srcIds][0]) : null;
     $('#pw-merge-name').placeholder = one ? `${one.base}${one.kind === 'pdf' ? '_edited' : ''}.pdf` : 'merged.pdf';
-    $('#pw-imgsize-wrap').hidden = !ls.some((p) => srcOf(p).kind === 'image');
+    const hasImg = ls.some((p) => srcOf(p).kind === 'image');
+    $$('.pw-imgsize-wrap').forEach((el) => { el.hidden = !hasImg; });
     $('#pw-merge-run .lbl').textContent = srcIds.size > 1 ? '병합해서 저장' : 'PDF로 저장';
     $('#pw-merge-run').disabled = !n;
     $('#pw-merge-status').textContent = n ? `파일 ${srcIds.size}개 · ${n}쪽` : '';
@@ -432,45 +699,23 @@
     // 이미지로
     $('#pw-img-status').textContent = n ? (sel.length ? `선택한 ${sel.length}쪽` : `전체 ${n}쪽`) : '';
     $('#pw-img-run').disabled = !n;
-  }
 
-  /* ======================= 파일 칩 ======================= */
-  chipsEl.addEventListener('change', (e) => {
-    const chip = e.target.closest('[data-src]');
-    if (!chip) return;
-    const s = srcById.get(Number(chip.dataset.src));
-    s.include = e.target.checked;
-    if (!s.include) pages.forEach((p) => { if (p.src === s.id) selected.delete(p.uid); });
-    render();
-  });
-  chipsEl.addEventListener('click', (e) => {
-    const x = e.target.closest('.pw-chip-x');
-    if (!x) return;
-    const s = srcById.get(Number(x.closest('[data-src]').dataset.src));
-    commit();
-    s.removed = true;
-    pages = pages.filter((p) => p.src !== s.id);
-    [...selected].forEach((u) => { if (!pageByUid(u)) selected.delete(u); });
-    render();
-    U.toast(`${s.name}을(를) 뺐습니다 · Ctrl+Z로 되돌리기`);
-  });
-
-  function applySort(kind) {
-    const cmp = {
-      arrival: (a, b) => a.seq - b.seq,
-      name: (a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }) || a.seq - b.seq,
-      'name-desc': (a, b) => b.name.localeCompare(a.name, 'ko', { numeric: true }) || a.seq - b.seq,
-    }[kind];
-    const rank = new Map(sources.slice().sort(cmp).map((s, i) => [s.id, i]));
-    pages = pages.slice().sort((a, b) => rank.get(a.src) - rank.get(b.src)); // 같은 파일 안의 순서는 유지
+    // 암호 걸기
+    $('#pw-prot-name').placeholder = `${one ? one.base : 'merged'}_protected.pdf`;
+    const pw1 = $('#pw-pw1').value;
+    const pw2 = $('#pw-pw2').value;
+    const pst = $('#pw-prot-status');
+    let msg = '';
+    let bad = false;
+    if (!n) msg = '';
+    else if (!pw1) msg = '열기 암호를 입력하세요';
+    else if (!pw2) msg = '확인용으로 한 번 더 입력하세요';
+    else if (pw1 !== pw2) { msg = '암호가 서로 다릅니다'; bad = true; }
+    else msg = `${n}쪽 · AES-256`;
+    pst.textContent = msg;
+    pst.classList.toggle('err', bad);
+    $('#pw-prot-run').disabled = !n || !pw1 || pw1 !== pw2;
   }
-  sortSel.addEventListener('change', () => {
-    commit();
-    sortMode = sortSel.value;
-    applySort(sortMode);
-    render();
-  });
-  const markCustom = () => { if (sortMode !== 'custom') sortMode = 'custom'; };
 
   /* ======================= 페이지 편집 ======================= */
   const selectedLive = () => live().filter((p) => selected.has(p.uid));
@@ -524,13 +769,9 @@
   $('#pw-sel-all').addEventListener('click', selectAll);
   $('#pw-sel-none').addEventListener('click', clearSelection);
 
-  const sizeInput = $('#pw-size');
-  sizeInput.addEventListener('input', () => grid.style.setProperty('--thumb', `${sizeInput.value}px`));
-  sizeInput.addEventListener('change', () => visible.forEach((uid) => enqueue(uid))); // 커졌으면 더 선명하게 다시 그림
-
   document.addEventListener('keydown', (e) => {
     if (!pages.length || document.querySelector('.modal-backdrop')) return;
-    if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    if (typing(e.target)) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size) { e.preventDefault(); deleteSelected(); }
@@ -538,12 +779,16 @@
     else if (e.key === 'Escape' && selected.size) clearSelection();
     else if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
+    else if (!mod && !e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); stepPreview(-1); }
+    else if (!mod && !e.altKey && e.key === 'ArrowRight') { e.preventDefault(); stepPreview(1); }
   });
 
   /* ======================= 선택 · 드래그 ======================= */
   function clickSelect(uid, e) {
     const p = pageByUid(uid);
-    if (!p || !isLive(p)) return;
+    if (!p) return;
+    showPage(uid);
+    if (!isLive(p)) return;
     const mod = e.ctrlKey || e.metaKey;
     const ls = live();
     if (e.shiftKey && anchor != null && ls.some((x) => x.uid === anchor)) {
@@ -563,7 +808,9 @@
   }
   function toggleSelect(uid) {
     const p = pageByUid(uid);
-    if (!p || !isLive(p)) return;
+    if (!p) return;
+    showPage(uid);
+    if (!isLive(p)) return;
     if (selected.has(uid)) selected.delete(uid); else selected.add(uid);
     anchor = uid;
     renderSelection();
@@ -590,7 +837,7 @@
   stage.addEventListener('pointerdown', (e) => {
     lastPointer.type = e.pointerType;
     if (e.button !== 0 || e.pointerType === 'touch') return; // 터치는 click 에서 처리 (스크롤 유지)
-    if (e.target.closest('.pw-check, .pw-cut, .pw-zoom')) return;
+    if (e.target.closest('.pw-check, .pw-cut')) return;
     const card = e.target.closest('.pw-card');
     const p = card && pageByUid(Number(card.dataset.uid));
     e.preventDefault(); // 글자 선택 방지
@@ -598,6 +845,8 @@
     if (document.activeElement?.matches?.('input, select, textarea')) document.activeElement.blur();
     if (p && isLive(p)) {
       press = { uid: p.uid, ...docXY(e), e, dragging: false };
+    } else if (p) {
+      showPage(p.uid); // 빠진 파일의 페이지는 보기만
     } else {
       const additive = e.ctrlKey || e.metaKey || e.shiftKey;
       const start = docXY(e);
@@ -615,7 +864,7 @@
     autoScroll();
   });
 
-  window.addEventListener('pointerup', (e) => {
+  window.addEventListener('pointerup', () => {
     cancelAnimationFrame(scrollRaf);
     scrollRaf = 0;
     if (press) {
@@ -680,17 +929,16 @@
   }
 
   function dropTarget(px, py) {
-    const gapX = 24, gapY = 26;
     let best = null, bestD = Infinity;
     for (const it of drag.rects) {
       const cx = (it.l + it.r) / 2, cy = (it.t + it.b) / 2;
-      const inRow = py >= it.t - gapY / 2 && py <= it.b + gapY / 2;
+      const inRow = py >= it.t - GAP_Y / 2 && py <= it.b + GAP_Y / 2;
       const d = inRow ? Math.abs(px - cx) : 1e6 + Math.hypot(px - cx, py - cy);
       if (d < bestD) { bestD = d; best = it; }
     }
     if (!best) return null;
     const after = px > (best.l + best.r) / 2;
-    return { idx: best.idx + (after ? 1 : 0), x: after ? best.r + gapX / 2 : best.l - gapX / 2, t: best.t, b: best.b };
+    return { idx: best.idx + (after ? 1 : 0), x: after ? best.r + GAP_X / 2 : best.l - GAP_X / 2, t: best.t, b: best.b };
   }
 
   function cleanupDrag() {
@@ -743,72 +991,10 @@
       if (cuts.has(uid)) cuts.delete(uid); else cuts.add(uid);
       splitCustom = false;
       render();
-    } else if (e.target.closest('.pw-zoom')) {
-      openPreview(uid);
     } else if (e.target.closest('.pw-check') || lastPointer.type === 'touch') {
       toggleSelect(uid);
     }
   });
-  stage.addEventListener('dblclick', (e) => {
-    const card = e.target.closest('.pw-card');
-    if (card && !e.target.closest('button')) openPreview(Number(card.dataset.uid));
-  });
-
-  /* ======================= 크게 보기 ======================= */
-  function openPreview(uid) {
-    let i = pages.findIndex((p) => p.uid === uid);
-    if (i < 0) return;
-    const body = document.createElement('div');
-    body.className = 'pw-preview';
-    body.innerHTML = `<div class="pw-pv-stage"><span class="pw-spin"></span></div>
-      <div class="pw-pv-nav">
-        <button type="button" class="btn btn-sm" data-nav="-1"><span data-icon="chevron-left"></span>이전</button>
-        <span class="pw-pv-info small muted"></span>
-        <button type="button" class="btn btn-sm" data-nav="1">다음<span data-icon="chevron-right"></span></button>
-      </div>`;
-    U.hydrateIcons(body);
-    let token = 0;
-    const onKey = (e) => {
-      if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
-      if (e.key === 'ArrowRight') { e.preventDefault(); go(1); }
-    };
-    const m = U.modal({ title: '', body, width: 940, onClose: () => document.removeEventListener('keydown', onKey) });
-    document.addEventListener('keydown', onKey);
-    body.addEventListener('click', (e) => { const b = e.target.closest('[data-nav]'); if (b) go(Number(b.dataset.nav)); });
-    const go = (d) => { const j = i + d; if (j < 0 || j >= pages.length) return; i = j; show(); };
-    const show = async () => {
-      const t = ++token;
-      const p = pages[i];
-      const s = srcOf(p);
-      const ls = live();
-      const pos = ls.findIndex((x) => x.uid === p.uid);
-      $('h2', m.el).textContent = s.kind === 'pdf' ? `${s.name} · p.${p.index + 1}` : s.name;
-      $('.pw-pv-info', body).textContent = pos >= 0 ? `${pos + 1} / ${ls.length}` : '제외된 파일의 페이지';
-      $('[data-nav="-1"]', body).disabled = i === 0;
-      $('[data-nav="1"]', body).disabled = i === pages.length - 1;
-      const st = $('.pw-pv-stage', body);
-      const maxW = Math.min(880, st.clientWidth - 24 || 880);
-      const maxH = Math.max(300, window.innerHeight - 230);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      let canvas;
-      if (s.kind === 'pdf') {
-        const pg = await s.pdf.getPage(p.index + 1);
-        const vp = pg.getViewport({ scale: 1, rotation: norm(pg.rotate + p.rot) });
-        const scale = Math.min(maxW / vp.width, maxH / vp.height);
-        canvas = await U.pdfRenderPage(s.pdf, p.index + 1, { scale: scale * dpr, rotation: p.rot });
-      } else {
-        const img = await U.loadImage(s.file);
-        const swap = p.rot % 180 !== 0;
-        const fw = swap ? s.h : s.w, fh = swap ? s.w : s.h;
-        const scale = Math.min(1, maxW / fw, maxH / fh) * dpr;
-        canvas = rotatedCanvas(img, Math.round(s.w * scale), Math.round(s.h * scale), p.rot, false);
-      }
-      if (t !== token || !body.isConnected) return;
-      canvas.style.width = `${canvas.width / dpr}px`;
-      st.replaceChildren(canvas);
-    };
-    show().catch((e) => { console.error(e); U.toast('미리보기를 그리지 못했습니다', 'error'); });
-  }
 
   /* ======================= 분할 ======================= */
   function splitGroups() {
@@ -939,8 +1125,12 @@
     if (rot) page.setRotation(degrees(rot));
   }
 
-  /** 페이지 목록(화면 순서) → PDF 바이트 */
-  async function buildPdf(list) {
+  /**
+   * 페이지 목록(화면 순서) → 새 PDF 문서.
+   * 원본(암호를 푼 PDF 포함)을 그대로 저장하지 않고 항상 새 문서에 페이지를 복사하므로
+   * 결과에는 원본의 암호·권한 정보가 남지 않습니다.
+   */
+  async function buildDoc(list) {
     const out = await PDFDocument.create();
     const sizeMode = $('#pw-imgsize').value;
     const need = new Map();
@@ -969,8 +1159,9 @@
     }
     out.setProducer('Utility');
     out.setCreator('Utility');
-    return out.save();
+    return out;
   }
+  const buildPdf = async (list) => (await buildDoc(list)).save();
 
   const pdfName = (name) => (/\.pdf$/i.test(name) ? name : `${name}.pdf`);
   async function zipAndDownload(files, zipName) {
@@ -1042,6 +1233,55 @@
       U.download(data, `${base}_extract.pdf`, 'application/pdf');
     }
     U.toast(`${sel.length}쪽을 추출했습니다`, 'ok');
+  }));
+
+  /* ======================= 암호 걸기 ======================= */
+  const pw1 = $('#pw-pw1');
+  const pw2 = $('#pw-pw2');
+  const perm = $('#pw-perm');
+  [pw1, pw2].forEach((el) => el.addEventListener('input', () => renderStatus()));
+  $('#pw-pw-eye').addEventListener('click', (e) => {
+    const show = pw1.type === 'password';
+    pw1.type = pw2.type = show ? 'text' : 'password';
+    e.currentTarget.setAttribute('aria-pressed', String(show));
+    e.currentTarget.classList.toggle('on', show);
+  });
+  pw2.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('#pw-prot-run').disabled) $('#pw-prot-run').click(); });
+  // 권한 설정 팝업: 바깥을 누르면 닫힘
+  document.addEventListener('pointerdown', (e) => { if (perm.open && !perm.contains(e.target)) perm.open = false; });
+  perm.addEventListener('keydown', (e) => { if (e.key === 'Escape') { perm.open = false; $('summary', perm).focus(); } });
+
+  /** 권한 암호를 비워 두면 쓰는 임의의 강한 암호 (아무에게도 알려지지 않음) */
+  const randomPassword = () => {
+    const b = crypto.getRandomValues(new Uint8Array(24));
+    return btoa(String.fromCharCode(...b)).replace(/[+/=]/g, '');
+  };
+
+  const protBtn = $('#pw-prot-run');
+  protBtn.addEventListener('click', () => U.busy(protBtn, async () => {
+    const ls = live();
+    if (!ls.length) U.fail('저장할 페이지가 없습니다');
+    const userPassword = pw1.value;
+    if (!userPassword) U.fail('열기 암호를 입력하세요');
+    if (userPassword !== pw2.value) U.fail('암호가 서로 다릅니다');
+    if (!window.crypto?.subtle) U.fail('암호 걸기는 보안 연결(HTTPS)에서만 사용할 수 있습니다');
+    const ownerPassword = $('#pw-owner').value || randomPassword();
+    const edit = $('#pw-allow-edit').checked;
+    const permissions = {
+      printing: $('#pw-allow-print').checked ? 'highResolution' : false,
+      copying: $('#pw-allow-copy').checked,
+      contentAccessibility: true,
+      modifying: edit,
+      annotating: edit,
+      fillingForms: edit,
+      documentAssembly: edit,
+    };
+    const name = pdfName(safeName($('#pw-prot-name').value) || $('#pw-prot-name').placeholder);
+    const out = await buildDoc(ls);
+    out.encrypt({ userPassword, ownerPassword, permissions });
+    const data = await out.save();
+    U.download(data, name, 'application/pdf');
+    U.toast(`${name} 저장 · 암호 설정됨 · ${ls.length}쪽`, 'ok');
   }));
 
   /* ======================= PDF → 이미지 ======================= */
