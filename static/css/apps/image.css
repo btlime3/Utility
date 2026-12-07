@@ -23,6 +23,7 @@
 .opt-panel .tb-group { flex-wrap: nowrap; }
 .opt-panel input.w-range { width: 110px; }
 .tb-val { min-width: 26px; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.tb-val.mz-pct { min-width: 38px; }
 .crop-nums { gap: 8px; }
 .crop-nums label { display: inline-flex; align-items: center; gap: 5px; }
 .bold-btn { font-weight: 800; font-size: 15px; font-family: Georgia, "Times New Roman", serif; }
@@ -132,7 +133,8 @@
 .sv-est .up { color: var(--danger); font-weight: 600; }
 .sv-est .warn { color: var(--danger); font-size: 13px; }
 .sv-est.is-busy { color: var(--text-3); }
-.sv-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.sv-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.sv-copy-hint { margin-right: auto; }
 
 @media (max-width: 640px) {
   .img-keys { display: none; }

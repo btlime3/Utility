@@ -13,6 +13,8 @@
     'align-left': '<path d="M15 12H3"/><path d="M17 18H3"/><path d="M21 6H3"/>',
     'align-center': '<path d="M17 12H7"/><path d="M19 18H5"/><path d="M21 6H3"/>',
     'align-right': '<path d="M21 12H9"/><path d="M21 18H7"/><path d="M21 6H3"/>',
+    'image-plus': '<path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/>',
+    mosaic: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/><path d="M3.5 3.5h5.5v5.5H3.5z" fill="currentColor"/><path d="M9 9h6v6H9z" fill="currentColor"/><path d="M15 3.5h5.5V9H15z" fill="currentColor"/><path d="M3.5 15H9v5.5H3.5z" fill="currentColor"/><path d="M15 15h5.5v5.5H15z" fill="currentColor"/>',
   });
 
   /* ---------- 상수 ---------- */
@@ -28,8 +30,8 @@
   const MAX_PIXELS = 120e6;        // 캔버스 최대 픽셀 수
   const MAX_CSS = 24000;           // 확대 시 화면 표시 최대 크기(px)
   const M = 14;                    // 레이어 여백(px): 가장자리 손잡이도 잡을 수 있게 이미지보다 조금 넓게
-  const TOOLS = ['select', 'crop', 'text', 'pen', 'shape', 'merge'];
-  const KEYS = { v: 'select', c: 'crop', t: 'text', p: 'pen', u: 'shape', m: 'merge' };
+  const TOOLS = ['select', 'crop', 'text', 'pen', 'shape', 'mosaic', 'merge'];
+  const KEYS = { v: 'select', c: 'crop', t: 'text', p: 'pen', u: 'shape', b: 'mosaic', m: 'merge' };
   const SHAPES = ['rect', 'ellipse', 'arrow', 'line'];
 
   /* ---------- 요소 ---------- */
@@ -63,12 +65,28 @@
   let stTouched = false;
   const st = { color: '#e5484d', width: 6, hl: false, font: 'sans', size: 48, bold: true, bg: 'none', align: 'left', fill: false };
   const merge = { dir: 'h', cols: 2, size: 'max', align: 0.5, gap: 0, pad: 0, bg: '#ffffff' };
+  // 모자이크(가리기) 마지막 설정 — 다음 영역에 그대로 사용
+  const mz = { mode: 'pixel', shape: 'rect', strength: 35, opacity: 100, tint: '#18181b' };
 
   const makeCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
   const imgW = () => cur.base.width;
   const imgH = () => cur.base.height;
   const selected = () => (cur && cur.objects.find((o) => o.id === selectedId)) || null;
   const clone = (v) => JSON.parse(JSON.stringify(v));
+
+  // 캔버스 filter(blur) 지원 여부 — 없으면 축소·확대 방식으로 흐림
+  const canFilter = (() => {
+    try {
+      const a = makeCanvas(5, 1), ga = a.getContext('2d');
+      ga.fillStyle = '#000';
+      ga.fillRect(2, 0, 1, 1);
+      const b = makeCanvas(5, 1), gb = b.getContext('2d');
+      if (typeof gb.filter !== 'string') return false;
+      gb.filter = 'blur(1px)';
+      gb.drawImage(a, 0, 0);
+      return gb.getImageData(1, 0, 1, 1).data[3] > 0;
+    } catch { return false; }
+  })();
 
   function newDoc(base, { name = 'image.png', type = 'image/png', size = null } = {}) {
     const d = { id: ++uid, name, base, objects: [], undo: [], redo: [], origType: type, origSize: size, include: true, version: 0 };
@@ -250,7 +268,8 @@
     return { lines, widths, pad, tw, w: tw + pad * 2, h: lines.length * o.size * LH + pad * 2 };
   }
 
-  function drawObj(g, o) {
+  function drawObj(g, o, d, idx, q = 1) {
+    if (o.type === 'mosaic') { drawMosaic(g, o, d, idx, q); return; }
     g.save();
     g.lineCap = 'round';
     g.lineJoin = 'round';
@@ -334,7 +353,127 @@
     }
     g.restore();
   }
-  const drawObjects = (g, list, skipId) => { for (const o of list) if (o.id !== skipId) drawObj(g, o); };
+  /** 문서의 개체를 순서대로 그리기. q: 화면 px / 이미지 px (모자이크 계산 해상도) */
+  function drawObjects(g, d, { skipId = null, q = 1 } = {}) {
+    d.objects.forEach((o, i) => { if (o.id !== skipId) drawObj(g, o, d, i, q); });
+  }
+
+  /* ---------- 모자이크 · 흐림 · 채우기 (가리기 영역) ----------
+     아래에 깔린 원본 + 그보다 아래 개체를 영역만큼 잘라 효과를 줍니다.
+     화면에서는 화면 해상도(q)로, 저장할 때는 원본 해상도(q=1)로 계산하며
+     모자이크 칸 격자는 이미지 px 기준이라 어떤 배율에서도 같은 모양입니다. */
+  const mzBlock = (o) => Math.max(2, Math.round((o.strength / 100) * (o.ref || 1000) / 8));   // 모자이크 칸 크기(이미지 px)
+  const mzBlur = (o) => Math.max(0.5, (o.strength / 100) * (o.ref || 1000) / 7);            // 흐림 반경(이미지 px)
+  const baseIds = new WeakMap();
+  let baseSeq = 0;
+  const baseId = (c) => { if (!baseIds.has(c)) baseIds.set(c, ++baseSeq); return baseIds.get(c); };
+  const mzCache = new WeakMap();   // 개체 → Map(q → { key, img })
+
+  /** 이미지 영역(x,y,w,h — 이미지 안쪽)의 원본 + idx 아래 개체를 q 배율로 */
+  function composite(d, idx, x, y, w, h, q) {
+    const cw = Math.max(1, Math.round(w * q)), ch = Math.max(1, Math.round(h * q));
+    const c = makeCanvas(cw, ch), g = c.getContext('2d');
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(d.base, x, y, w, h, 0, 0, cw, ch);
+    if (idx > 0) {
+      g.setTransform(cw / w, 0, 0, ch / h, (-x * cw) / w, (-y * ch) / h);
+      for (let i = 0; i < idx; i++) drawObj(g, d.objects[i], d, i, q);
+    }
+    return c;
+  }
+
+  /** 가장자리 늘이기로 여백(pad)을 붙인 영역 이미지 (흐림 경계가 어두워지지 않게) */
+  function paddedSource(d, idx, x0, y0, w, h, pad, q) {
+    const W = d.base.width, H = d.base.height;
+    const px0 = x0 - pad, py0 = y0 - pad, pw = w + pad * 2, ph = h + pad * 2;
+    const ix0 = Math.max(0, px0), iy0 = Math.max(0, py0), ix1 = Math.min(W, px0 + pw), iy1 = Math.min(H, py0 + ph);
+    const comp = composite(d, idx, ix0, iy0, ix1 - ix0, iy1 - iy0, q);
+    const P = makeCanvas(Math.max(1, Math.round(pw * q)), Math.max(1, Math.round(ph * q)));
+    const g = P.getContext('2d');
+    const L = (ix0 - px0) * q, T = (iy0 - py0) * q, cw = comp.width, ch = comp.height;
+    const R = P.width - L - cw, B = P.height - T - ch;
+    g.drawImage(comp, L, T);
+    // 위 · 아래 · 왼쪽 · 오른쪽 · 모서리 늘이기
+    if (L > 0) g.drawImage(comp, 0, 0, 1, ch, 0, T, L, ch);
+    if (R > 0) g.drawImage(comp, cw - 1, 0, 1, ch, L + cw, T, R, ch);
+    if (T > 0) g.drawImage(comp, 0, 0, cw, 1, L, 0, cw, T);
+    if (B > 0) g.drawImage(comp, 0, ch - 1, cw, 1, L, T + ch, cw, B);
+    if (L > 0 && T > 0) g.drawImage(comp, 0, 0, 1, 1, 0, 0, L, T);
+    if (R > 0 && T > 0) g.drawImage(comp, cw - 1, 0, 1, 1, L + cw, 0, R, T);
+    if (L > 0 && B > 0) g.drawImage(comp, 0, ch - 1, 1, 1, 0, T + ch, L, B);
+    if (R > 0 && B > 0) g.drawImage(comp, cw - 1, ch - 1, 1, 1, L + cw, T + ch, R, B);
+    return P;
+  }
+
+  function mosaicImage(d, idx, o, x0, y0, w, h, q) {
+    const below = idx > 0 ? JSON.stringify(d.objects.slice(0, idx)) : '';
+    const key = [x0, y0, w, h, o.mode, o.mode === 'pixel' ? mzBlock(o) : mzBlur(o), baseId(d.base), below].join('|');
+    const qk = q.toFixed(4);
+    let per = mzCache.get(o);
+    if (!per) { per = new Map(); mzCache.set(o, per); }
+    const hit = per.get(qk);
+    if (hit && hit.key === key) return hit.img;
+    let img;
+    if (o.mode === 'pixel') {
+      const b = mzBlock(o);
+      const nx = Math.max(1, Math.ceil(w / b)), ny = Math.max(1, Math.ceil(h / b));
+      const src = composite(d, idx, x0, y0, w, h, Math.max(q, Math.min(1, (nx * 2) / w)));
+      img = makeCanvas(nx, ny);
+      const g = img.getContext('2d');
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(src, 0, 0, nx, ny);
+    } else {
+      const r = mzBlur(o), pad = Math.ceil(r * 3);
+      const P = paddedSource(d, idx, x0, y0, w, h, pad, q);
+      img = makeCanvas(Math.max(1, Math.round(w * q)), Math.max(1, Math.round(h * q)));
+      const g = img.getContext('2d');
+      const off = -pad * q;
+      if (canFilter) {
+        g.filter = `blur(${r * q}px)`;
+        g.drawImage(P, off, off);
+      } else {   // 축소했다 다시 키우는 방식
+        const f = Math.max(1, r * q * 0.7);
+        const sm = makeCanvas(Math.max(1, Math.round(P.width / f)), Math.max(1, Math.round(P.height / f)));
+        const gs = sm.getContext('2d');
+        gs.imageSmoothingQuality = 'high';
+        gs.drawImage(P, 0, 0, sm.width, sm.height);
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(sm, off, off, P.width, P.height);
+      }
+    }
+    per.set(qk, { key, img });
+    if (per.size > 4) per.delete(per.keys().next().value);
+    return img;
+  }
+
+  function drawMosaic(g, o, d, idx, q) {
+    const R = normRect(o);
+    if (R.w < 0.5 || R.h < 0.5) return;
+    g.save();
+    g.globalAlpha = clamp(o.opacity, 0, 100) / 100;
+    g.beginPath();
+    if (o.shape === 'ellipse') g.ellipse(R.x + R.w / 2, R.y + R.h / 2, R.w / 2, R.h / 2, 0, 0, Math.PI * 2);
+    else g.rect(R.x, R.y, R.w, R.h);
+    if (o.mode === 'fill') {
+      g.fillStyle = o.tint || '#000';
+      g.fill();
+    } else if (d) {
+      g.clip();
+      const W = d.base.width, H = d.base.height;
+      const x0 = clamp(Math.floor(R.x), 0, W), y0 = clamp(Math.floor(R.y), 0, H);
+      const x1 = clamp(Math.ceil(R.x + R.w), 0, W), y1 = clamp(Math.ceil(R.y + R.h), 0, H);
+      if (x1 - x0 >= 1 && y1 - y0 >= 1) {
+        const img = mosaicImage(d, idx, o, x0, y0, x1 - x0, y1 - y0, clamp(q, 0.02, 1));
+        g.imageSmoothingEnabled = o.mode !== 'pixel';
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(img, x0, y0, x1 - x0, y1 - y0);
+      }
+    }
+    g.restore();
+  }
 
   function bbox(o) {
     if (o.type === 'pen') {
@@ -344,6 +483,7 @@
       return { x: x0 - r, y: y0 - r, w: x1 - x0 + o.width, h: y1 - y0 + o.width };
     }
     if (o.type === 'text') { const m = textBox(o); return { x: o.x, y: o.y, w: m.w, h: m.h }; }
+    if (o.type === 'mosaic') return normRect(o);
     const b = normRect(o);
     const r = o.fill && (o.type === 'rect' || o.type === 'ellipse') ? 0 : o.width / 2;
     return { x: b.x - r, y: b.y - r, w: b.w + r * 2, h: b.h + r * 2 };
@@ -357,7 +497,7 @@
     g.translate(x, y);
     g.scale(w / d.base.width, h / d.base.height);
     g.drawImage(d.base, 0, 0);
-    drawObjects(g, d.objects);
+    drawObjects(g, d, { q: w / d.base.width });
     g.restore();
   }
   // 개체까지 합친 원본 크기 캔버스
@@ -366,7 +506,7 @@
     const c = makeCanvas(d.base.width, d.base.height);
     const g = c.getContext('2d');
     g.drawImage(d.base, 0, 0);
-    drawObjects(g, d.objects);
+    drawObjects(g, d);
     return c;
   }
 
@@ -384,7 +524,7 @@
     lctx.beginPath();
     lctx.rect(0, 0, imgW(), imgH());
     lctx.clip();
-    drawObjects(lctx, cur.objects, editing?.id);
+    drawObjects(lctx, cur, { skipId: editing?.id, q: s });
     lctx.restore();
     if (tool === 'crop') drawCrop();
     else drawSelection();
@@ -513,7 +653,7 @@
   }
   const isShape = (o) => o && ['rect', 'ellipse', 'arrow', 'line'].includes(o.type);
   // 현재 도구에서 손잡이로 크기를 바꿀 수 있는 개체인지
-  const canResize = (o) => o && (tool === 'select' || (tool === 'text' && o.type === 'text') || (tool === 'shape' && isShape(o)));
+  const canResize = (o) => o && (tool === 'select' || (tool === 'text' && o.type === 'text') || (tool === 'shape' && isShape(o)) || (tool === 'mosaic' && o.type === 'mosaic'));
 
   function resizeTo(a, p, shift) {
     const o = a.obj, s0 = a.start;
@@ -564,8 +704,9 @@
       return;
     }
 
-    if (tool === 'select' || tool === 'text') {
-      const o = hitTest(p, tool === 'text' ? (x) => x.type === 'text' : undefined);
+    if (tool === 'select' || tool === 'text' || tool === 'mosaic') {
+      const only = tool === 'text' ? 'text' : tool === 'mosaic' ? 'mosaic' : null;
+      const o = hitTest(p, only ? (x) => x.type === only : undefined);
       if (o) {
         selectedId = o.id;
         layer.setPointerCapture(e.pointerId);
@@ -576,10 +717,12 @@
         return;
       }
       if (tool === 'text') { startEdit(null, p); return; }
-      selectedId = null;
-      refreshOpts();
-      render();
-      return;
+      if (tool === 'select') {
+        selectedId = null;
+        refreshOpts();
+        render();
+        return;
+      }
     }
 
     layer.setPointerCapture(e.pointerId);
@@ -591,6 +734,14 @@
       action = { kind: 'draw', obj: o, before };
     } else if (tool === 'shape') {
       const o = { id: oid++, type: shapeKind, color: st.color, width: st.width, fill: st.fill, x1: p.x, y1: p.y, x2: p.x, y2: p.y };
+      cur.objects.push(o);
+      action = { kind: 'shape', obj: o, before, committed: false };
+    } else if (tool === 'mosaic') {
+      selectedId = null;
+      const o = {
+        id: oid++, type: 'mosaic', mode: mz.mode, shape: mz.shape, strength: mz.strength, opacity: mz.opacity, tint: mz.tint,
+        ref: Math.min(imgW(), imgH()), x1: p.x, y1: p.y, x2: p.x, y2: p.y,
+      };
       cur.objects.push(o);
       action = { kind: 'shape', obj: o, before, committed: false };
     }
@@ -670,6 +821,7 @@
       if (h) c = RESIZE_CURSOR[h.id];
       else if (tool === 'select') c = hitTest(p) ? 'move' : 'default';
       else if (tool === 'text') c = hitTest(p, (x) => x.type === 'text') ? 'move' : 'text';
+      else if (tool === 'mosaic' && hitTest(p, (x) => x.type === 'mosaic')) c = 'move';
     }
     layer.style.cursor = c;
   }
@@ -803,6 +955,9 @@
     rect: ['color', 'width', 'fill'], ellipse: ['color', 'width', 'fill'],
     arrow: ['color', 'width'], line: ['color', 'width'],
   };
+  // 가리기 옵션: 채우기면 색, 아니면 강도
+  const mzKeys = (o) => ['mzmode', 'mzshape', o.mode === 'fill' ? 'mzcolor' : 'mzstrength', 'mzopacity'];
+  const propsOf = (o) => (o.type === 'mosaic' ? mzKeys(o) : PROPS[o.type]);
   function refreshOpts() {
     $('#opt-style').hidden = tool === 'crop' || tool === 'merge';
     $('#opt-crop').hidden = tool !== 'crop';
@@ -815,7 +970,8 @@
     else if (tool === 'shape') {
       keys = ['shape', 'color', 'width', 'fill'];
       if (sel) keys = ['shape', ...PROPS[sel.type], 'actions'];
-    } else if (tool === 'select') keys = sel ? [...PROPS[sel.type], 'actions'] : ['hint'];
+    } else if (tool === 'mosaic') keys = sel?.type === 'mosaic' ? [...mzKeys(sel), 'actions'] : mzKeys(mz);
+    else if (tool === 'select') keys = sel ? [...propsOf(sel), 'actions'] : ['hint'];
     $$('#opt-style [data-opt]').forEach((el) => { el.hidden = !keys.includes(el.dataset.opt); });
   }
 
@@ -835,6 +991,7 @@
   }
   // 선택한 개체의 속성을 옵션 막대에 반영
   function syncUiFrom(o) {
+    if (o.type === 'mosaic') { ['mode', 'shape', 'strength', 'opacity', 'tint'].forEach((key) => { mz[key] = o[key]; }); syncMzUi(); return; }
     ['color', 'font', 'size', 'bold', 'bg', 'align', 'fill', 'hl'].forEach((key) => { if (key in o) st[key] = o[key]; });
     if ('width' in o) st.width = o.width;
     syncUiFromSt();
@@ -879,6 +1036,42 @@
   $('#st-align').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) setStyle('align', b.dataset.v); });
   $('#st-swatches').addEventListener('click', (e) => { const b = e.target.closest('button[data-c]'); if (b) setStyle('color', b.dataset.c); });
   $$('#st-swatches button').forEach((b) => b.style.setProperty('--sw', b.dataset.c));
+  /* ---------- 가리기(모자이크) 옵션 ---------- */
+  const mzUi = { strength: $('#mz-strength'), strengthVal: $('#mz-strength-val'), opacity: $('#mz-opacity'), opacityVal: $('#mz-opacity-val'), color: $('#mz-color') };
+  function syncMzUi() {
+    $$('#mz-mode button').forEach((b) => b.classList.toggle('active', b.dataset.v === mz.mode));
+    $$('#mz-shape button').forEach((b) => b.classList.toggle('active', b.dataset.v === mz.shape));
+    mzUi.strength.value = mz.strength;
+    mzUi.strengthVal.textContent = mz.strength;
+    mzUi.opacity.value = mz.opacity;
+    mzUi.opacityVal.textContent = `${mz.opacity}%`;
+    mzUi.color.value = mz.tint;
+    $$('#mz-swatches button').forEach((b) => b.classList.toggle('active', b.dataset.c.toLowerCase() === mz.tint.toLowerCase()));
+  }
+  // 옵션 변경 → 선택한 가리기 영역에 바로 적용. final=true 면 되돌리기 기록 확정
+  function setMz(key, v, final = true) {
+    mz[key] = v;
+    syncMzUi();
+    const o = selected();
+    if (o && o.type === 'mosaic' && o[key] !== v) {
+      if (!styleBefore) styleBefore = snap();
+      o[key] = v;
+      requestRender();
+    }
+    if (final && styleBefore) { commit(styleBefore); styleBefore = null; }
+    if (key === 'mode') refreshOpts();
+  }
+  $('#mz-mode').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) setMz('mode', b.dataset.v); });
+  $('#mz-shape').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) setMz('shape', b.dataset.v); });
+  mzUi.strength.addEventListener('input', () => setMz('strength', Number(mzUi.strength.value), false));
+  mzUi.strength.addEventListener('change', () => setMz('strength', Number(mzUi.strength.value)));
+  mzUi.opacity.addEventListener('input', () => setMz('opacity', Number(mzUi.opacity.value), false));
+  mzUi.opacity.addEventListener('change', () => setMz('opacity', Number(mzUi.opacity.value)));
+  mzUi.color.addEventListener('input', () => setMz('tint', mzUi.color.value, false));
+  mzUi.color.addEventListener('change', () => setMz('tint', mzUi.color.value));
+  $('#mz-swatches').addEventListener('click', (e) => { const b = e.target.closest('button[data-c]'); if (b) setMz('tint', b.dataset.c); });
+  $$('#mz-swatches button').forEach((b) => b.style.setProperty('--sw', b.dataset.c));
+
   $('#shape-kind').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-v]');
     if (!b) return;
@@ -901,6 +1094,7 @@
     if (t === 'pen' || t === 'crop' || t === 'merge') selectedId = null;
     else if (t === 'text' && sel?.type !== 'text') selectedId = null;
     else if (t === 'shape' && !isShape(sel)) selectedId = null;
+    else if (t === 'mosaic' && sel?.type !== 'mosaic') selectedId = null;
     editorEl.classList.toggle('is-merge', t === 'merge');
     stage.hidden = t === 'merge';
     mergeBox.hidden = t !== 'merge';
@@ -1479,6 +1673,49 @@
     return n;
   }
 
+  /* =========================================================
+     클립보드 복사 (PNG)
+     ========================================================= */
+  const canCopyImage = () => !!(window.isSecureContext && navigator.clipboard?.write && typeof window.ClipboardItem === 'function');
+  /** makeCanvasFn() 결과를 PNG 로 클립보드에. ClipboardItem 에 Promise 를 넘겨 사용자 동작으로 인정되게 함 */
+  async function copyPng(makeCanvasFn, okMsg = '이미지를 복사했습니다') {
+    if (!canCopyImage()) {
+      U.toast('이 브라우저(또는 연결)에서는 이미지 복사를 지원하지 않습니다. 저장을 이용하세요', 'error', 4200);
+      return false;
+    }
+    const blob = (async () => U.canvasToBlob(makeCanvasFn(), 'image/png'))();
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      U.toast(okMsg, 'ok');
+      return true;
+    } catch (err) {
+      console.warn(err);
+      U.toast('복사하지 못했습니다. 브라우저의 클립보드 권한을 확인하거나 저장을 이용하세요', 'error', 4200);
+      return false;
+    }
+  }
+  /** 지금 보이는 상태 그대로 복사: 합치기 화면이면 합친 결과, 아니면 현재 이미지(개체 포함, 원본 크기) */
+  function copyCurrent() {
+    if (!cur) return;
+    if (editing) commitText();
+    finishAction();
+    if (tool === 'merge') {
+      readMerge();
+      const items = mergeItems();
+      if (items.length < 2) { U.toast('합칠 이미지를 2장 이상 고르세요'); return; }
+      copyPng(() => {
+        const L = mergeLayout(items), s = fitScale(L.W, L.H);
+        const c = makeCanvas(Math.max(1, Math.round(L.W * s)), Math.max(1, Math.round(L.H * s)));
+        paintMerge(c.getContext('2d'), L, s);
+        return c;
+      }, '합친 이미지를 복사했습니다');
+      return;
+    }
+    const d = cur;
+    copyPng(() => flatten(d));
+  }
+  $('#img-copy').addEventListener('click', copyCurrent);
+
   async function openSave() {
     if (!cur) return;
     if (editing) commitText();
@@ -1514,6 +1751,8 @@
       <div class="sv-est" id="sv-est" aria-live="polite"></div>
       <p class="hint">다시 저장한 이미지에는 사진의 EXIF 정보(촬영 기기 · 위치 등)가 들어가지 않습니다.</p>
       <div class="sv-actions">
+        <span class="hint sv-copy-hint" id="sv-copy-hint" hidden>복사는 PNG로 됩니다</span>
+        <button type="button" class="btn" id="sv-copy" title="지정한 크기로 클립보드에 복사"><span data-icon="copy"></span>복사</button>
         ${docs.length > 1 ? `<button type="button" class="btn" id="sv-zip"><span data-icon="images"></span>모든 이미지 저장 (ZIP · ${docs.length}장)</button>` : ''}
         <button type="button" class="btn btn-primary" id="sv-go"><span data-icon="download"></span>저장</button>
       </div>`;
@@ -1547,6 +1786,7 @@
       show('bg', !f.alpha);
       el.sizeVal.hidden = el.size.value === 'orig';
       el.ext.textContent = `.${f.ext}`;
+      q('#sv-copy-hint').hidden = f.id === 'png';
     }
     el.size.addEventListener('change', () => {
       el.sizeVal.value = el.size.value === 'width' ? (save.width || Math.round(src.width / 2)) : save.pct;
@@ -1611,6 +1851,11 @@
       m.close();
       U.toast(r.missed ? `저장했습니다 (${U.fmtBytes(r.blob.size)} · 목표 용량보다 큽니다)` : `저장했습니다 · ${U.fmtBytes(r.blob.size)}`, r.missed ? 'info' : 'ok');
     }));
+    q('#sv-copy').addEventListener('click', () => {
+      const o = opts();
+      const { w, h } = FMT[save.fmt].id === 'ico' ? { w: src.width, h: src.height } : outSize(src.width, src.height, o);
+      copyPng(() => resized(src, w, h), `${w} × ${h}px PNG로 복사했습니다`);
+    });
     q('#sv-zip')?.addEventListener('click', (e) => U.busy(e.currentTarget, async () => {
       if (!window.JSZip) U.fail('ZIP 라이브러리를 불러오지 못했습니다');
       const o = opts();
@@ -1647,7 +1892,8 @@
     if (typing) return;
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
-    if (mod && key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+    if (mod && key === 'c' && (e.shiftKey || !String(window.getSelection?.() || ''))) { e.preventDefault(); copyCurrent(); }
+    else if (mod && key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
     else if (mod && key === 'y') { e.preventDefault(); redo(); }
     else if (mod && key === 's') { e.preventDefault(); openSave(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected()) { e.preventDefault(); deleteSelected(); }
@@ -1679,5 +1925,6 @@
   applyHash();
   $$('#img-tools [data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
   syncUiFromSt();
+  syncMzUi();
   refreshOpts();
 })();
