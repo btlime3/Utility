@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <h1>필요한 도구를 바로, 가볍게</h1>
+  <p class="muted">설치·가입 없이 바로 사용하세요.</p>
+  <div class="search">
+    <span data-icon="search"></span>
+    <input type="search" id="tool-search" placeholder="도구 검색 (예: PDF 병합, 압축, sha256)" autocomplete="off" aria-label="도구 검색">
+  </div>
+</section>
+
+{% for c in categories %}
+<section class="cat-section" id="{{ c.id }}" data-cat>
+  <div class="cat-head">
+    <span class="cat-icon cat-{{ c.id }}" data-icon="cat-{{ c.id }}"></span>
+    <h2>{{ c.name }}</h2>
+    <span class="muted small">{{ c.desc }}</span>
+  </div>
+  <div class="tool-grid">
+    {% for t in tools_in(c.id) %}
+    <a class="tool-card" href="{{ t.url }}" data-search="{{ (t.name ~ ' ' ~ t.desc ~ ' ' ~ t.keywords ~ ' ' ~ c.name)|lower }}">
+      <span class="tool-card-icon cat-{{ c.id }}" data-icon="cat-{{ c.id }}"></span>
+      <span class="tool-card-body">
+        <strong>{{ t.name }}</strong>
+        <span class="muted small">{{ t.desc }}</span>
+      </span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}
+<p class="empty-search muted" id="no-result" hidden>검색 결과가 없습니다.</p>
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('js/index.js') }}"></script>{% endblock %}

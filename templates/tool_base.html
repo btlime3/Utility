@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="tool-head">
+  <nav class="crumbs" aria-label="위치">
+    <a href="/">홈</a><span>/</span><a href="/#{{ category.id }}">{{ category.name }}</a>
+  </nav>
+  <div class="tool-title">
+    <span class="tool-card-icon cat-{{ category.id }}" data-icon="cat-{{ category.id }}"></span>
+    <div>
+      <h1>{{ tool.name }}</h1>
+      <p class="muted">{{ tool.desc }}</p>
+    </div>
+  </div>
+</div>
+
+<div class="tool-body" id="tool">
+  {% block tool %}{% endblock %}
+</div>
+
+{% set others = tools_in(category.id)|rejectattr('slug', 'equalto', tool.slug)|list %}
+{% if others %}
+<section class="related">
+  <h2 class="small muted">{{ category.name }} 도구 더 보기</h2>
+  <div class="related-list">
+    {% for t in others %}<a href="{{ t.url }}">{{ t.name }}</a>{% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% for s in tool.vendor_scripts %}<script src="{{ static_url(s) }}"></script>
+{% endfor %}<script src="{{ static_url(tool.script) }}"></script>
+{% endblock %}

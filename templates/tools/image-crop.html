@@ -1,0 +1,79 @@
+{% extends "tool_base.html" %}
+{% from "_macros.html" import dropzone %}
+
+{% block head %}
+<style>
+  #crop-canvas { cursor: crosshair; }
+  .crop-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .crop-nums .field-row > span { width: 14px; flex-shrink: 0; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+  .crop-info { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; text-align: center; }
+</style>
+{% endblock %}
+
+{% block tool %}
+{{ dropzone('crop-drop', accept='image/*', title='이미지를 끌어다 놓거나 클릭해서 선택하세요', hint='JPG · PNG · WebP · GIF 등 · Ctrl+V 로 붙여넣기 가능') }}
+
+<div class="editor" id="crop-editor" hidden>
+  <div class="panel stack">
+    <div class="field">
+      <span class="field-label">비율</span>
+      <div class="seg" id="crop-aspect">
+        <button type="button" data-v="free" class="active">자유</button>
+        <button type="button" data-v="1:1">1:1</button>
+        <button type="button" data-v="4:3">4:3</button>
+        <button type="button" data-v="16:9">16:9</button>
+        <button type="button" data-v="3:4">3:4</button>
+        <button type="button" data-v="9:16">9:16</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="field-label">선택 영역 (원본 px)</span>
+      <div class="crop-nums">
+        <label class="field-row"><span>X</span><input class="input" type="number" id="crop-x" min="0" step="1" inputmode="numeric"></label>
+        <label class="field-row"><span>Y</span><input class="input" type="number" id="crop-y" min="0" step="1" inputmode="numeric"></label>
+        <label class="field-row"><span>W</span><input class="input" type="number" id="crop-w" min="1" step="1" inputmode="numeric"></label>
+        <label class="field-row"><span>H</span><input class="input" type="number" id="crop-h" min="1" step="1" inputmode="numeric"></label>
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="field-label">회전 · 뒤집기</span>
+      <div class="cluster">
+        <button type="button" class="btn btn-sm btn-icon" id="crop-rl" title="왼쪽으로 90° 회전"><span data-icon="rotate-ccw"></span></button>
+        <button type="button" class="btn btn-sm btn-icon" id="crop-rr" title="오른쪽으로 90° 회전"><span data-icon="rotate-cw"></span></button>
+        <button type="button" class="btn btn-sm" id="crop-fh">좌우 반전</button>
+        <button type="button" class="btn btn-sm" id="crop-fv">상하 반전</button>
+      </div>
+    </div>
+
+    <hr class="divider">
+
+    <div class="field">
+      <label for="crop-format">저장 형식</label>
+      <select class="select" id="crop-format">
+        <option value="image/png">PNG</option>
+        <option value="image/jpeg">JPG</option>
+        <option value="image/webp">WebP</option>
+      </select>
+    </div>
+    <div class="field" id="crop-q-field" hidden>
+      <label for="crop-q">품질 <span id="crop-q-val">92</span></label>
+      <input type="range" id="crop-q" min="10" max="100" value="92">
+    </div>
+
+    <button type="button" class="btn btn-primary" id="crop-save"><span data-icon="download"></span>잘라서 다운로드</button>
+    <div class="cluster">
+      <button type="button" class="btn btn-ghost btn-sm" id="crop-reset">선택 초기화</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-ghost btn-sm" id="crop-open">다른 이미지</button>
+    </div>
+  </div>
+
+  <div class="stack-sm">
+    <div class="canvas-wrap" id="crop-wrap"><canvas id="crop-canvas"></canvas></div>
+    <div class="crop-info" id="crop-info"></div>
+    <p class="hint">드래그로 영역 선택 · 안쪽을 끌어 이동 · 모서리로 크기 조절 · 방향키로 1px(Shift 10px) 이동</p>
+  </div>
+</div>
+{% endblock %}

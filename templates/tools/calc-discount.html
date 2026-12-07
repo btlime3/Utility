@@ -1,0 +1,99 @@
+{% extends "tool_base.html" %}
+{% block head %}
+<style>
+  .dc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .dc-chips button { min-width: 52px; }
+  .dc-big { font-size: 30px !important; }
+  .dc-extra { display: flex; flex-direction: column; gap: 8px; }
+  .dc-extra-row { display: flex; gap: 8px; align-items: center; }
+  .dc-extra-row .input-affix { flex: 1; }
+  .result[data-copy]:not([data-copy=""]) { cursor: pointer; }
+</style>
+{% endblock %}
+{% block tool %}
+<div class="seg" id="dc-mode" role="tablist">
+  <button type="button" class="active" data-mode="price">할인가 계산</button>
+  <button type="button" data-mode="rate">할인율 계산</button>
+  <button type="button" data-mode="origin">정가 역산</button>
+</div>
+
+<!-- 1) 정가 + 할인율 → 할인가 -->
+<section class="panel" data-pane="price">
+  <div class="grid-2">
+    <div class="stack">
+      <div class="field">
+        <label for="p-price">정가</label>
+        <div class="input-affix"><input class="input" id="p-price" inputmode="decimal" placeholder="59,000"><span class="affix">원</span></div>
+      </div>
+      <div class="field">
+        <label for="p-rate">할인율</label>
+        <div class="input-affix"><input class="input" id="p-rate" inputmode="decimal" placeholder="20"><span class="affix">%</span></div>
+        <div class="dc-chips" id="p-chips">
+          {% for r in [5, 10, 15, 20, 25, 30, 40, 50, 70] %}<button type="button" class="btn btn-sm" data-rate="{{ r }}">{{ r }}%</button>{% endfor %}
+        </div>
+      </div>
+      <div class="field">
+        <span class="field-label">추가(중복) 할인</span>
+        <div class="dc-extra" id="p-extra"></div>
+        <div><button type="button" class="btn btn-sm btn-ghost" id="p-add-extra"><span data-icon="plus"></span>추가 할인 넣기</button></div>
+        <p class="hint">쿠폰·카드 할인처럼 할인된 금액에 다시 적용되는 할인입니다.</p>
+      </div>
+      <div class="field">
+        <label for="p-round">끝자리 처리</label>
+        <select class="select" id="p-round">
+          <option value="none">그대로 (소수점 2자리)</option>
+          <option value="1" selected>1원 단위 반올림</option>
+          <option value="10f">10원 단위 절사</option>
+          <option value="100f">100원 단위 절사</option>
+        </select>
+      </div>
+    </div>
+    <div class="stack">
+      <div class="result" id="p-final" title="클릭하여 복사"><span class="label">최종 결제 금액</span><span class="value accent dc-big">-</span><span class="sub"></span></div>
+      <div class="result" id="p-saved" title="클릭하여 복사"><span class="label">할인 금액</span><span class="value">-</span><span class="sub"></span></div>
+      <dl class="kv" id="p-detail"></dl>
+    </div>
+  </div>
+</section>
+
+<!-- 2) 정가 + 판매가 → 할인율 -->
+<section class="panel" data-pane="rate" hidden>
+  <div class="grid-2">
+    <div class="stack">
+      <div class="field">
+        <label for="r-price">정가</label>
+        <div class="input-affix"><input class="input" id="r-price" inputmode="decimal" placeholder="59,000"><span class="affix">원</span></div>
+      </div>
+      <div class="field">
+        <label for="r-sale">판매가 (할인 후)</label>
+        <div class="input-affix"><input class="input" id="r-sale" inputmode="decimal" placeholder="47,200"><span class="affix">원</span></div>
+      </div>
+    </div>
+    <div class="stack">
+      <div class="result" id="r-rate" title="클릭하여 복사"><span class="label">할인율</span><span class="value accent dc-big">-</span><span class="sub"></span></div>
+      <div class="result" id="r-saved" title="클릭하여 복사"><span class="label">할인 금액</span><span class="value">-</span><span class="sub"></span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3) 판매가 + 할인율 → 정가 -->
+<section class="panel" data-pane="origin" hidden>
+  <div class="grid-2">
+    <div class="stack">
+      <div class="field">
+        <label for="o-sale">판매가 (할인 후)</label>
+        <div class="input-affix"><input class="input" id="o-sale" inputmode="decimal" placeholder="47,200"><span class="affix">원</span></div>
+      </div>
+      <div class="field">
+        <label for="o-rate">할인율</label>
+        <div class="input-affix"><input class="input" id="o-rate" inputmode="decimal" placeholder="20"><span class="affix">%</span></div>
+      </div>
+    </div>
+    <div class="stack">
+      <div class="result" id="o-origin" title="클릭하여 복사"><span class="label">정가 (할인 전)</span><span class="value accent dc-big">-</span><span class="sub"></span></div>
+      <div class="result" id="o-saved" title="클릭하여 복사"><span class="label">할인 금액</span><span class="value">-</span><span class="sub"></span></div>
+    </div>
+  </div>
+</section>
+<p class="hint">숫자에 콤마(,)를 넣어도 됩니다. 결과를 클릭하면 복사됩니다.</p>
+{% endblock %}

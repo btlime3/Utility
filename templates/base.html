@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if page_title %}{{ page_title }} · {% endif %}{{ site_name }}</title>
+  <meta name="description" content="PDF · 이미지 · 계산기 · 해시 · Base64 등 자주 쓰는 도구 모음.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="{{ static_url('favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ static_url('css/style.css') }}">
+  <script src="{{ static_url('js/theme.js') }}"></script>
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/"><span class="brand-mark">U</span><span>Utility</span></a>
+      <nav class="header-nav" aria-label="카테고리">
+        {% for c in categories %}<a href="/#{{ c.id }}">{{ c.name }}</a>{% endfor %}
+      </nav>
+      <button type="button" class="icon-btn" id="theme-toggle" aria-label="밝게/어둡게 전환" title="밝게/어둡게 전환">
+        <span data-icon="moon" class="only-light"></span><span data-icon="sun" class="only-dark"></span>
+      </button>
+    </div>
+  </header>
+
+  <main class="container main">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="muted">&copy; {{ site_name }}</span>
+    </div>
+  </footer>
+
+  <script src="{{ static_url('js/common.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

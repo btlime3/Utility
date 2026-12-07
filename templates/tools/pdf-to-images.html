@@ -1,0 +1,65 @@
+{% extends "tool_base.html" %}
+{% from "_macros.html" import dropzone %}
+{% block head %}<style>
+  a.thumb { color: inherit; text-decoration: none; }
+  .thumb img { max-width: 100%; max-height: 100%; box-shadow: 0 1px 4px rgba(0,0,0,.18); background: #fff; }
+  .thumb .dl { font-size: 12px; color: var(--accent); display: inline-flex; gap: 4px; align-items: center; }
+</style>{% endblock %}
+{% block tool %}
+{{ dropzone('dz', accept='.pdf,application/pdf', title='PDF 파일을 끌어다 놓거나 클릭해서 선택하세요') }}
+
+<div class="stack" id="work" hidden>
+  <div class="panel">
+    <div class="cluster">
+      <span class="tool-card-icon cat-pdf" data-icon="cat-pdf"></span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+        <strong id="fname" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></strong>
+        <span class="small muted" id="fmeta"></span>
+      </div>
+      <button type="button" class="btn btn-sm" id="change">다른 파일 선택</button>
+    </div>
+  </div>
+
+  <div class="panel stack">
+    <div class="grid-3">
+      <div class="field">
+        <span class="field-label">이미지 형식</span>
+        <div class="seg" id="fmt">
+          <button type="button" data-fmt="image/png" class="active">PNG</button>
+          <button type="button" data-fmt="image/jpeg">JPG</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="scale">해상도</label>
+        <select class="select" id="scale">
+          <option value="1">보통 (72dpi)</option>
+          <option value="2" selected>높게 (144dpi)</option>
+          <option value="3">아주 높게 (216dpi)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="range">페이지 (비우면 전체)</label>
+        <input class="input" type="text" id="range" placeholder="예: 1-3, 5" autocomplete="off">
+      </div>
+    </div>
+    <div class="field" id="quality-field" hidden style="max-width:320px">
+      <label for="quality">JPG 화질 <span id="qv">90</span>%</label>
+      <input type="range" id="quality" min="40" max="100" value="90">
+    </div>
+    <div class="cluster">
+      <span class="hint" id="status"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-primary btn-lg" id="run">이미지로 변환</button>
+    </div>
+  </div>
+
+  <div class="panel" id="results-panel" hidden>
+    <div class="panel-title">
+      <h2>결과 <span class="badge" id="rcount">0</span></h2>
+      <button type="button" class="btn btn-primary btn-sm" id="zip"><span data-icon="download"></span><span id="zip-label">모두 ZIP으로 받기</span></button>
+    </div>
+    <p class="hint" style="margin-bottom:12px">이미지를 누르면 한 장씩 받을 수 있습니다.</p>
+    <div class="thumbs" id="results"></div>
+  </div>
+</div>
+{% endblock %}

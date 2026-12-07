@@ -1,0 +1,86 @@
+{% extends "tool_base.html" %}
+{% block head %}
+<style>
+  .pc-card { display: flex; flex-direction: column; gap: 14px; }
+  .pc-sentence { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; }
+  .pc-sentence .input { width: 140px; text-align: right; }
+  .pc-sentence .input.short { width: 96px; }
+  .pc-card .result { cursor: pointer; }
+  .pc-card .result:hover .value { text-decoration: underline dotted; }
+  .pc-card .result .value.neg { color: var(--danger); }
+  .pc-card .result .value.pos { color: var(--ok); }
+</style>
+{% endblock %}
+{% block tool %}
+<div class="grid-2" id="pc">
+  <section class="panel pc-card" data-calc="of">
+    <h3>전체의 몇 %는 얼마?</h3>
+    <div class="pc-sentence">
+      <input class="input" data-in="a" inputmode="decimal" placeholder="200" aria-label="전체 값">
+      <span>의</span>
+      <div class="input-affix"><input class="input short" data-in="b" inputmode="decimal" placeholder="15" aria-label="퍼센트"><span class="affix">%</span></div>
+      <span>는?</span>
+    </div>
+    <div class="result" data-out title="클릭하여 복사"><span class="label">결과</span><span class="value accent">-</span><span class="sub"></span></div>
+  </section>
+
+  <section class="panel pc-card" data-calc="ratio">
+    <h3>일부는 전체의 몇 %?</h3>
+    <div class="pc-sentence">
+      <input class="input" data-in="a" inputmode="decimal" placeholder="30" aria-label="일부 값">
+      <span>은(는)</span>
+      <input class="input" data-in="b" inputmode="decimal" placeholder="200" aria-label="전체 값">
+      <span>의 몇 %?</span>
+    </div>
+    <div class="result" data-out title="클릭하여 복사"><span class="label">결과</span><span class="value accent">-</span><span class="sub"></span></div>
+  </section>
+
+  <section class="panel pc-card" data-calc="change">
+    <h3>증감률 (변화율)</h3>
+    <div class="pc-sentence">
+      <input class="input" data-in="a" inputmode="decimal" placeholder="80" aria-label="이전 값">
+      <span>에서</span>
+      <input class="input" data-in="b" inputmode="decimal" placeholder="100" aria-label="이후 값">
+      <span>(으)로 바뀌면?</span>
+    </div>
+    <div class="result" data-out title="클릭하여 복사"><span class="label">결과</span><span class="value accent">-</span><span class="sub"></span></div>
+  </section>
+
+  <section class="panel pc-card" data-calc="adjust">
+    <h3>% 늘리기 · 줄이기</h3>
+    <div class="pc-sentence">
+      <input class="input" data-in="a" inputmode="decimal" placeholder="50,000" aria-label="기준 값">
+      <span>을(를)</span>
+      <div class="input-affix"><input class="input short" data-in="b" inputmode="decimal" placeholder="10" aria-label="퍼센트"><span class="affix">%</span></div>
+      <span>만큼</span>
+    </div>
+    <div class="grid-2">
+      <div class="result" data-out="up" title="클릭하여 복사"><span class="label">늘리면</span><span class="value accent">-</span><span class="sub"></span></div>
+      <div class="result" data-out="down" title="클릭하여 복사"><span class="label">줄이면</span><span class="value accent">-</span><span class="sub"></span></div>
+    </div>
+  </section>
+
+  <section class="panel pc-card" data-calc="whole">
+    <h3>전체 값 역산</h3>
+    <div class="pc-sentence">
+      <div class="input-affix"><input class="input short" data-in="b" inputmode="decimal" placeholder="25" aria-label="퍼센트"><span class="affix">%</span></div>
+      <span>가</span>
+      <input class="input" data-in="a" inputmode="decimal" placeholder="300" aria-label="부분 값">
+      <span>일 때 전체(100%)는?</span>
+    </div>
+    <div class="result" data-out title="클릭하여 복사"><span class="label">결과</span><span class="value accent">-</span><span class="sub"></span></div>
+  </section>
+
+  <section class="panel pc-card" data-calc="point">
+    <h3>%p (퍼센트포인트) 차이</h3>
+    <div class="pc-sentence">
+      <div class="input-affix"><input class="input short" data-in="a" inputmode="decimal" placeholder="12" aria-label="이전 비율"><span class="affix">%</span></div>
+      <span>에서</span>
+      <div class="input-affix"><input class="input short" data-in="b" inputmode="decimal" placeholder="15" aria-label="이후 비율"><span class="affix">%</span></div>
+      <span>(으)로</span>
+    </div>
+    <div class="result" data-out title="클릭하여 복사"><span class="label">결과</span><span class="value accent">-</span><span class="sub"></span></div>
+  </section>
+</div>
+<p class="hint">숫자에 콤마(,)를 넣어도 됩니다. 결과를 클릭하면 복사됩니다.</p>
+{% endblock %}
