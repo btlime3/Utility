@@ -18,6 +18,9 @@ VENDOR_SCRIPTS: dict[str, list[str]] = {
     "pdf-lib": ["vendor/pdf-lib.min.js"],
     "pdfjs": ["vendor/pdf.min.js"],
     "jszip": ["vendor/jszip.min.js"],
+    "qrcode": ["vendor/qrcode.js"],  # QR 만들기
+    "jsqr": ["vendor/jsQR.js"],  # QR 읽기
+    # bcryptjs(vendor/bcrypt.js)는 화면이 멈추지 않도록 웹 워커(js/workers/bcrypt.js)에서만 불러옵니다.
 }
 
 

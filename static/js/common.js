@@ -395,7 +395,7 @@
         standardFontDataUrl: '/static/vendor/standard_fonts/',
       }).promise;
     } catch (e) {
-      if (e?.name === 'PasswordException') U.fail('암호가 걸린 PDF는 지원하지 않습니다');
+      if (e?.name === 'PasswordException') throw passwordError(e.code === 2 || password != null);
       U.fail('PDF를 열 수 없습니다. 손상되었거나 PDF가 아닌 파일일 수 있습니다');
     }
   };
@@ -415,16 +415,27 @@
     page.cleanup();
     return canvas;
   };
-  /** pdf-lib 로 열기 (암호화 PDF 는 안내) */
-  U.pdfLibOpen = async (bytes) => {
+  /**
+   * pdf-lib(@cantoo/pdf-lib) 로 열기. 암호가 걸린 PDF 는 password 를 주면 복호화해서 엽니다.
+   * 암호가 필요하거나 틀리면 err.passwordNeeded / err.passwordWrong 이 붙은 오류를 던집니다.
+   * 주의: 복호화한 문서를 그대로 save() 하지 말고, 새 문서에 copyPages 해서 저장하세요
+   *       (원본의 옛 암호 정보가 남아 다시 '암호화됨'으로 인식될 수 있음).
+   */
+  U.pdfLibOpen = async (bytes, password) => {
     const { PDFDocument } = window.PDFLib;
     try {
-      return await PDFDocument.load(bytes, { ignoreEncryption: false });
+      return await PDFDocument.load(bytes, password != null ? { password } : {});
     } catch (e) {
-      if (/encrypt/i.test(e?.message || '')) U.fail('암호가 걸린 PDF는 지원하지 않습니다');
+      if (/encrypt/i.test(e?.message || '') && password == null) throw passwordError(false);
+      if (password != null && /password|decrypt|encrypt/i.test(e?.message || '')) throw passwordError(true);
       U.fail('PDF를 열 수 없습니다. 손상되었거나 PDF가 아닌 파일일 수 있습니다');
     }
   };
+  /** PDF 암호 관련 오류 객체 */
+  function passwordError(wrong) {
+    const msg = wrong ? '암호가 맞지 않습니다' : '암호가 걸린 PDF입니다. 암호를 입력하세요';
+    return Object.assign(new Error(msg), { userMessage: msg, passwordNeeded: !wrong, passwordWrong: wrong });
+  }
 
   /* ---------- 초기화 ---------- */
   document.addEventListener('DOMContentLoaded', () => U.hydrateIcons());
