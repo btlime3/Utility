@@ -67,7 +67,7 @@ class App:
 APPS: list[App] = [
     App(
         "pdf", "PDF", "PDF 편집",
-        "PDF를 한 화면에 올려 병합·분할·페이지 추출, 이미지 변환, 암호 걸기·풀기까지.",
+        "PDF를 한 화면에 올려 병합·분할·페이지 추출, 이미지·문서(DOCX·HWPX) 변환, 암호 걸기·풀기까지.",
         (
             Feature("merge", "병합"),
             Feature("split", "분할"),
@@ -76,6 +76,7 @@ APPS: list[App] = [
             Feature("images", "PDF → 이미지"),
             Feature("merge", "이미지 → PDF"),
             Feature("protect", "암호 걸기 · 풀기"),
+            Feature("convert", "DOCX · HWPX 변환"),
         ),
         libs=("pdf-lib", "pdfjs", "jszip"), wide=True, css=True,
     ),

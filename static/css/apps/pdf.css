@@ -34,6 +34,11 @@
 .pw-perm-pop .field { margin-bottom: 4px; }
 .pw-perm-pop .input { width: 100%; }
 
+/* 문서로 변환 */
+.pw-toolbar .pw-seg { align-self: center; }
+.pw-conv-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 320px; cursor: help; }
+@media (max-width: 1100px) { .pw-conv-hint { display: none; } }
+
 @media (max-width: 640px) {
   .pw-toolbar .pw-name, .pw-toolbar .pw-ranges { width: 100%; flex: 1 1 180px; }
   .pw-toolbar .pw-pw { width: 100%; }

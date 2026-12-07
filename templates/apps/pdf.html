@@ -9,6 +9,7 @@
       <button class="tab" data-tab="extract"><span data-icon="file-out"></span>페이지 추출</button>
       <button class="tab" data-tab="images"><span data-icon="images"></span>이미지로 저장</button>
       <button class="tab" data-tab="protect"><span data-icon="lock"></span>암호 걸기</button>
+      <button class="tab" data-tab="convert"><span data-icon="cat-pdf"></span>문서로 변환</button>
     </div>
     <span class="spacer"></span>
     <div class="tb-group pw-page-tools" aria-label="페이지 편집">
@@ -123,6 +124,23 @@
     <span class="spacer"></span>
     <span class="pw-status" id="pw-prot-status"></span>
     <button type="button" class="btn btn-primary" id="pw-prot-run"><span data-icon="lock"></span>암호 걸어 저장</button>
+  </div>
+
+  <!-- 문서로 변환 (DOCX · HWPX) -->
+  <div class="toolbar-row" data-panel="convert" hidden>
+    <span class="tb-label">형식</span>
+    <div class="seg pw-seg" id="pw-conv-fmt" role="radiogroup" aria-label="변환 형식">
+      <button type="button" class="active" data-v="docx">Word (DOCX)</button>
+      <button type="button" data-v="hwpx">한글 (HWPX)</button>
+    </div>
+    <label class="check small"><input type="checkbox" id="pw-conv-images" checked>이미지 포함</label>
+    <span class="tb-sep"></span>
+    <label class="tb-label" for="pw-conv-name">파일 이름</label>
+    <input class="input pw-name" id="pw-conv-name" placeholder="document.docx" spellcheck="false" autocomplete="off">
+    <span class="hint pw-conv-hint" title="표·여러 단 등 복잡한 배치는 단순한 문단으로 바뀔 수 있습니다. 글자가 없는 스캔 페이지는 그림으로 들어갑니다.">글자·이미지를 뽑아 편집할 수 있는 문서로 만듭니다</span>
+    <span class="spacer"></span>
+    <span class="pw-status" id="pw-conv-status"></span>
+    <button type="button" class="btn btn-primary" id="pw-conv-run"><span data-icon="file-out"></span>변환해서 저장</button>
   </div>
 </div>
 

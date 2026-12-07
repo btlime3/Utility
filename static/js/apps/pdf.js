@@ -52,6 +52,18 @@
   let mode = 'merge';
   let splitCustom = false; // 분할 범위를 직접 입력해 자르기 표시로 나타낼 수 없는 상태
   let loadingName = '';
+  let convFmt = 'docx'; // 문서로 변환 형식: docx | hwpx
+
+  /**
+   * 긴 작업 중 화면이 그려질 틈 주기. setTimeout(0) 은 다른 탭으로 가면 1초씩 늦어지므로
+   * MessageChannel 로 양보합니다 (배경에서도 느려지지 않음).
+   */
+  const yieldUI = (() => {
+    const ch = new MessageChannel();
+    const waiting = [];
+    ch.port1.onmessage = () => waiting.shift()?.();
+    return () => new Promise((r) => { waiting.push(r); ch.port2.postMessage(0); });
+  })();
 
   const srcOf = (p) => srcById.get(p.src);
   const isLive = (p) => srcOf(p).include;
@@ -74,9 +86,14 @@
     if (!ok.length) return;
     let added = 0;
     let locked = 0;
-    for (const f of ok) {
+    // 여러 개이거나 큰 파일이면 진행 카드 표시 (화면은 계속 쓸 수 있음)
+    const prog = ok.length > 1 || ok.some((f) => f.size > 4e6) ? U.progress('파일 여는 중', { fraction: 0 }) : null;
+    for (let k = 0; k < ok.length; k++) {
+      const f = ok[k];
+      prog?.set(k / ok.length, `${k + 1}/${ok.length} · ${f.name}`);
       loadingName = f.name;
       render();
+      await yieldUI();
       try {
         const src = isPdfFile(f) ? await openPdf(f) : await openImage(f);
         if (src.locked) {
@@ -94,6 +111,10 @@
       }
       loadingName = '';
       render();
+    }
+    if (prog) {
+      if (added || locked) prog.done(`${added + locked}개 파일을 열었습니다`);
+      else prog.fail('파일을 열지 못했습니다');
     }
     if (locked) {
       U.toast(locked > 1 ? `암호가 걸린 PDF가 ${locked}개 있습니다. 파일 목록에서 암호를 입력하세요` : '암호가 걸린 PDF입니다. 파일 목록에서 암호를 입력하세요', 'info', 4000);
@@ -134,7 +155,8 @@
     const lib = await U.pdfLibOpen(bytes, encrypted ? '' : undefined);
     const count = Math.min(lib.getPageCount(), pdf.numPages);
     if (!count) U.fail('페이지가 없는 PDF입니다');
-    return Object.assign(newSource(f, 'pdf'), { lib, pdf, count, decrypted: encrypted });
+    // password: 문서 변환 때 글꼴 정보까지 다시 읽으려고 메모리에만 둠 (빈 암호 = 권한만 걸린 PDF)
+    return Object.assign(newSource(f, 'pdf'), { lib, pdf, count, decrypted: encrypted, password: encrypted ? '' : undefined });
   }
 
   async function openImage(f) {
@@ -157,7 +179,7 @@
       const count = Math.min(lib.getPageCount(), pdf.numPages);
       if (!count) U.fail('페이지가 없는 PDF입니다');
       commit();
-      Object.assign(s, { pdf, lib, count, locked: false, bytes: null, decrypted: true });
+      Object.assign(s, { pdf, lib, count, locked: false, bytes: null, decrypted: true, password });
       addSource(s);
       U.toast(`${s.name} 암호를 풀었습니다 · 저장하면 암호 없이 저장됩니다`, 'ok', 3500);
     } catch (e) {
@@ -715,6 +737,11 @@
     pst.textContent = msg;
     pst.classList.toggle('err', bad);
     $('#pw-prot-run').disabled = !n || !pw1 || pw1 !== pw2;
+
+    // 문서로 변환
+    $('#pw-conv-name').placeholder = `${one ? one.base : 'merged'}.${convFmt}`;
+    $('#pw-conv-status').textContent = n ? (sel.length ? `선택한 ${sel.length}쪽` : `전체 ${n}쪽`) : '';
+    $('#pw-conv-run').disabled = !n;
   }
 
   /* ======================= 페이지 편집 ======================= */
@@ -1130,7 +1157,13 @@
    * 원본(암호를 푼 PDF 포함)을 그대로 저장하지 않고 항상 새 문서에 페이지를 복사하므로
    * 결과에는 원본의 암호·권한 정보가 남지 않습니다.
    */
-  async function buildDoc(list) {
+  /**
+   * 진행률 구간 나누기: 전체 진행 카드(p)의 [a, b] 구간을 0~1 로 쓰는 함수.
+   * f 가 null 이면 구간 시작에 머물고 설명만 바꿈.
+   */
+  const span = (p, a, b) => (f, label) => { if (p) p.set(f == null ? a : a + (b - a) * Math.max(0, Math.min(1, f)), label); };
+
+  async function buildDoc(list, step) {
     const out = await PDFDocument.create();
     const sizeMode = $('#pw-imgsize').value;
     const need = new Map();
@@ -1140,11 +1173,19 @@
       if (!need.has(s.id)) need.set(s.id, []);
       need.get(s.id).push(p.index);
     });
+    const total = list.length;
+    let done = 0;
     const copied = new Map();
-    for (const [sid, idxs] of need) copied.set(sid, await out.copyPages(srcById.get(sid).lib, idxs));
+    for (const [sid, idxs] of need) {
+      step?.(done / total, `페이지 복사 중 · ${srcById.get(sid).name}`);
+      copied.set(sid, await out.copyPages(srcById.get(sid).lib, idxs));
+      done += idxs.length * 0.6;
+      await yieldUI();
+    }
     const used = new Map();
     const embeds = new Map();
-    for (const p of list) {
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
       const s = srcOf(p);
       if (s.kind === 'pdf') {
         const k = used.get(s.id) || 0;
@@ -1152,22 +1193,33 @@
         const pg = copied.get(s.id)[k];
         pg.setRotation(degrees(norm(pg.getRotation().angle + p.rot)));
         out.addPage(pg);
+        done += 0.4;
       } else {
+        step?.(done / total, `이미지 넣는 중 · ${s.name}`);
         if (!embeds.has(s.id)) embeds.set(s.id, await embedImage(out, s));
         addImagePage(out, embeds.get(s.id), sizeMode, p.rot);
+        done += 1;
+        await yieldUI();
       }
+      if (i % 25 === 24) { step?.(done / total, `${i + 1}/${total}쪽 정리 중`); await yieldUI(); }
     }
     out.setProducer('Utility');
     out.setCreator('Utility');
     return out;
   }
-  const buildPdf = async (list) => (await buildDoc(list)).save();
+  /** 페이지 목록 → PDF 바이트. step: 진행 함수 (만들기 0~85%, 파일 쓰기 85~100%) */
+  async function buildPdf(list, step) {
+    const doc = await buildDoc(list, step && ((f, l) => step(f * 0.85, l)));
+    step?.(0.85, 'PDF 파일 쓰는 중');
+    return doc.save({ objectsPerTick: 200 });
+  }
 
   const pdfName = (name) => (/\.pdf$/i.test(name) ? name : `${name}.pdf`);
-  async function zipAndDownload(files, zipName) {
+  async function zipAndDownload(files, zipName, step) {
     const zip = new JSZip();
     files.forEach((f) => zip.file(f.name, f.data));
-    U.download(await zip.generateAsync({ type: 'blob' }), zipName, 'application/zip');
+    const blob = await zip.generateAsync({ type: 'blob' }, (m) => step?.(m.percent / 100, `ZIP 묶는 중 · ${Math.round(m.percent)}%`));
+    U.download(blob, zipName, 'application/zip');
   }
 
   // 병합 / 저장
@@ -1176,8 +1228,11 @@
     const ls = live();
     if (!ls.length) U.fail('저장할 페이지가 없습니다');
     const name = pdfName(safeName($('#pw-merge-name').value) || $('#pw-merge-name').placeholder);
-    const data = await buildPdf(ls);
-    U.download(data, name, 'application/pdf');
+    const data = await U.withProgress(new Set(ls.map((p) => p.src)).size > 1 ? 'PDF 병합' : 'PDF 저장', async (p) => {
+      const bytes = await buildPdf(ls, span(p, 0, 1));
+      U.download(bytes, name, 'application/pdf');
+      return bytes;
+    }, { doneText: (d) => `${name} · ${ls.length}쪽 · ${U.fmtBytes(d.length)}` });
     U.toast(`${name} 저장 · ${ls.length}쪽 · ${U.fmtBytes(data.length)}`, 'ok');
   }));
 
@@ -1189,26 +1244,32 @@
     const ls = live();
     const pos = new Map(ls.map((p, i) => [p.uid, i + 1]));
     const base = safeName(outBase());
-    const st = $('#pw-split-status');
-    const files = [];
-    for (let g = 0; g < groups.length; g++) {
-      st.textContent = `만드는 중… ${g + 1} / ${groups.length}`;
-      const grp = groups[g];
-      const a = pos.get(grp[0].uid), b = pos.get(grp[grp.length - 1].uid);
-      files.push({ name: `${base}_${a === b ? a : `${a}-${b}`}.pdf`, data: await buildPdf(grp) });
-    }
-    // 이름이 겹치면 번호 붙이기 (직접 입력한 범위가 겹칠 때)
-    const seen = new Map();
-    files.forEach((f) => {
-      const n = seen.get(f.name) || 0;
-      seen.set(f.name, n + 1);
-      if (n) f.name = f.name.replace(/\.pdf$/, `_${n + 1}.pdf`);
-    });
-    if ($('#pw-split-separate').checked) {
-      for (const f of files) { U.download(f.data, f.name, 'application/pdf'); await new Promise((r) => setTimeout(r, 250)); }
-    } else {
-      await zipAndDownload(files, `${base}_split.zip`);
-    }
+    const separate = $('#pw-split-separate').checked;
+    const files = await U.withProgress('PDF 분할', async (p) => {
+      const out = [];
+      const end = separate ? 1 : 0.9;
+      for (let g = 0; g < groups.length; g++) {
+        const grp = groups[g];
+        const a = pos.get(grp[0].uid), b = pos.get(grp[grp.length - 1].uid);
+        const sub = span(p, (g / groups.length) * end, ((g + 1) / groups.length) * end);
+        sub(0, `${g + 1}/${groups.length}번째 파일 만드는 중`);
+        out.push({ name: `${base}_${a === b ? a : `${a}-${b}`}.pdf`, data: await buildPdf(grp, (f) => sub(f)) });
+        await yieldUI();
+      }
+      // 이름이 겹치면 번호 붙이기 (직접 입력한 범위가 겹칠 때)
+      const seen = new Map();
+      out.forEach((f) => {
+        const n = seen.get(f.name) || 0;
+        seen.set(f.name, n + 1);
+        if (n) f.name = f.name.replace(/\.pdf$/, `_${n + 1}.pdf`);
+      });
+      if (separate) {
+        for (const f of out) { U.download(f.data, f.name, 'application/pdf'); await new Promise((r) => setTimeout(r, 250)); }
+      } else {
+        await zipAndDownload(out, `${base}_split.zip`, span(p, 0.9, 1));
+      }
+      return out;
+    }, { doneText: (out) => `${out.length}개 파일로 나눴습니다` });
     renderStatus();
     U.toast(`${files.length}개 파일로 나눴습니다`, 'ok');
   }));
@@ -1220,18 +1281,23 @@
     const sel = ls.filter((p) => selected.has(p.uid));
     if (!sel.length) U.fail('추출할 페이지를 선택하세요');
     const base = safeName(outBase());
-    if ($('#pw-ext-separate').checked && sel.length > 1) {
-      const pad = String(ls.length).length;
-      const files = [];
-      for (const p of sel) {
-        const n = String(ls.indexOf(p) + 1).padStart(pad, '0');
-        files.push({ name: `${base}_${n}.pdf`, data: await buildPdf([p]) });
+    await U.withProgress('페이지 추출', async (p) => {
+      if ($('#pw-ext-separate').checked && sel.length > 1) {
+        const pad = String(ls.length).length;
+        const files = [];
+        for (let i = 0; i < sel.length; i++) {
+          const pg = sel[i];
+          const n = String(ls.indexOf(pg) + 1).padStart(pad, '0');
+          span(p, 0, 0.9)(i / sel.length, `${i + 1}/${sel.length}쪽 만드는 중`);
+          files.push({ name: `${base}_${n}.pdf`, data: await buildPdf([pg]) });
+          if (i % 5 === 4) await yieldUI();
+        }
+        await zipAndDownload(files, `${base}_pages.zip`, span(p, 0.9, 1));
+      } else {
+        const data = await buildPdf(sel, span(p, 0, 1));
+        U.download(data, `${base}_extract.pdf`, 'application/pdf');
       }
-      await zipAndDownload(files, `${base}_pages.zip`);
-    } else {
-      const data = await buildPdf(sel);
-      U.download(data, `${base}_extract.pdf`, 'application/pdf');
-    }
+    }, { doneText: `${sel.length}쪽을 추출했습니다` });
     U.toast(`${sel.length}쪽을 추출했습니다`, 'ok');
   }));
 
@@ -1277,10 +1343,14 @@
       documentAssembly: edit,
     };
     const name = pdfName(safeName($('#pw-prot-name').value) || $('#pw-prot-name').placeholder);
-    const out = await buildDoc(ls);
-    out.encrypt({ userPassword, ownerPassword, permissions });
-    const data = await out.save();
-    U.download(data, name, 'application/pdf');
+    await U.withProgress('암호 걸어 저장', async (p) => {
+      const out = await buildDoc(ls, span(p, 0, 0.7));
+      p.set(0.7, '암호화하는 중 (AES-256)');
+      await yieldUI();
+      out.encrypt({ userPassword, ownerPassword, permissions });
+      const data = await out.save({ objectsPerTick: 200 });
+      U.download(data, name, 'application/pdf');
+    }, { doneText: `${name} · 암호 설정됨` });
     U.toast(`${name} 저장 · 암호 설정됨 · ${ls.length}쪽`, 'ok');
   }));
 
@@ -1334,23 +1404,556 @@
     const ext = U.extFor(fmt);
     const base = safeName(outBase());
     const pad = String(ls.length).length;
-    const st = $('#pw-img-status');
-    const files = [];
-    for (let k = 0; k < targets.length; k++) {
-      st.textContent = `변환 중… ${k + 1} / ${targets.length}`;
-      const p = targets[k];
-      const s = srcOf(p);
-      let c;
-      if (s.kind === 'pdf') c = await renderForExport(s.pdf, p.index + 1, dpi / 72, p.rot);
-      else c = rotatedCanvas(await U.loadImage(s.file), s.w, s.h, p.rot, fmt === 'image/jpeg');
-      const blob = await U.canvasToBlob(c, fmt, q);
-      c.width = c.height = 0;
-      files.push({ name: `${base}_${String(ls.indexOf(p) + 1).padStart(pad, '0')}.${ext}`, data: blob });
-    }
-    if (files.length === 1) U.download(files[0].data, files[0].name);
-    else await zipAndDownload(files, `${base}_images.zip`);
+    const files = await U.withProgress('이미지로 저장', async (pr) => {
+      const out = [];
+      const end = targets.length > 1 ? 0.92 : 1;
+      for (let k = 0; k < targets.length; k++) {
+        span(pr, 0, end)(k / targets.length, `${k + 1}/${targets.length}쪽 그리는 중`);
+        const p = targets[k];
+        const s = srcOf(p);
+        let c;
+        if (s.kind === 'pdf') c = await renderForExport(s.pdf, p.index + 1, dpi / 72, p.rot);
+        else c = rotatedCanvas(await U.loadImage(s.file), s.w, s.h, p.rot, fmt === 'image/jpeg');
+        const blob = await U.canvasToBlob(c, fmt, q);
+        c.width = c.height = 0;
+        out.push({ name: `${base}_${String(ls.indexOf(p) + 1).padStart(pad, '0')}.${ext}`, data: blob });
+        await yieldUI();
+      }
+      if (out.length === 1) U.download(out[0].data, out[0].name);
+      else await zipAndDownload(out, `${base}_images.zip`, span(pr, 0.92, 1));
+      return out;
+    }, { doneText: (out) => `${out.length}장으로 저장했습니다` });
     renderStatus();
     U.toast(`${files.length}장으로 저장했습니다`, 'ok');
+  }));
+
+  /* ======================= 문서로 변환 (DOCX · HWPX) ======================= */
+  /*
+   * PDF 의 글자·이미지를 뽑아 편집할 수 있는 문서로 만듭니다 (페이지 모양 그대로가 아니라 내용 위주).
+   * 흐름: 페이지마다 글자 → 줄 → 문단, 이미지 → 위치 순으로 '블록' 목록을 만들고 DOCX/HWPX 로 씁니다.
+   */
+  const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const HWPX_MIME = 'application/hwp+zip';
+
+  /* #doc-builders-start — 아래 두 함수는 브라우저 객체를 쓰지 않는 순수 함수입니다.
+     doc = { title, page:{w,h}(pt), margin(pt),
+             pages:[{ blocks:[ {type:'p', align:'left'|'center', heading, runs:[{text,size,bold}]}
+                             | {type:'img', data:Uint8Array, ext:'png'|'jpg', w, h(pt)} ] }] } */
+  const xmlEsc = (s) => String(s)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>';
+  /** 이미지를 본문 영역 안에 들어가게 줄인 크기(pt) */
+  const fitImage = (b, cw, ch) => {
+    const k = Math.min(1, cw / b.w, (ch * 0.92) / b.h);
+    return { w: Math.max(1, b.w * k), h: Math.max(1, b.h * k) };
+  };
+
+  /** Word(DOCX) 문서 → JSZip 객체 */
+  function makeDocx(JSZipLib, doc) {
+    const zip = new JSZipLib();
+    const twip = (pt) => Math.round(pt * 20);
+    const emu = (pt) => Math.round(pt * 12700);
+    const { w: W, h: H } = doc.page;
+    const M = doc.margin;
+    const cw = W - 2 * M, ch = H - 2 * M;
+    const rels = [];
+    let imgNo = 0;
+    const body = [];
+    doc.pages.forEach((pg, pi) => {
+      const blocks = pg.blocks.length ? pg.blocks : [{ type: 'p', runs: [] }];
+      blocks.forEach((b, bi) => {
+        const pPr = [];
+        if (b.type === 'p' && b.heading) pPr.push('<w:keepNext/>');
+        if (bi === 0 && pi > 0) pPr.push('<w:pageBreakBefore/>');
+        pPr.push(b.type === 'p' && b.heading ? '<w:spacing w:before="120" w:after="120"/>' : '<w:spacing w:after="120"/>');
+        if (b.type === 'img' || b.align === 'center') pPr.push('<w:jc w:val="center"/>');
+        if (b.type === 'p' && b.heading) pPr.push('<w:outlineLvl w:val="0"/>');
+        let inner = '';
+        if (b.type === 'img') {
+          imgNo++;
+          const rid = `rIdImg${imgNo}`;
+          const file = `image${imgNo}.${b.ext}`;
+          zip.file(`word/media/${file}`, b.data);
+          rels.push(`<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${file}"/>`);
+          const { w, h } = fitImage(b, cw, ch);
+          const cx = emu(w), cy = emu(h);
+          inner = `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${imgNo}" name="그림 ${imgNo}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${imgNo}" name="${file}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+        } else {
+          inner = (b.runs || []).filter((r) => r.text).map((r) => {
+            const hp = Math.max(2, Math.round(r.size * 2));
+            return `<w:r><w:rPr>${r.bold ? '<w:b/><w:bCs/>' : ''}<w:sz w:val="${hp}"/><w:szCs w:val="${hp}"/></w:rPr><w:t xml:space="preserve">${xmlEsc(r.text)}</w:t></w:r>`;
+          }).join('');
+        }
+        body.push(`<w:p><w:pPr>${pPr.join('')}</w:pPr>${inner}</w:p>`);
+      });
+    });
+    const orient = W > H ? ' w:orient="landscape"' : '';
+    const sect = `<w:sectPr><w:pgSz w:w="${twip(W)}" w:h="${twip(H)}"${orient}/><w:pgMar w:top="${twip(M)}" w:right="${twip(M)}" w:bottom="${twip(M)}" w:left="${twip(M)}" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr>`;
+    const NSW = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+    zip.file('[Content_Types].xml', `${XML_DECL}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`);
+    zip.file('_rels/.rels', `${XML_DECL}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`);
+    zip.file('docProps/core.xml', `${XML_DECL}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xmlEsc(doc.title || '')}</dc:title><dc:creator>Utility</dc:creator></cp:coreProperties>`);
+    zip.file('word/_rels/document.xml.rels', `${XML_DECL}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${rels.join('')}</Relationships>`);
+    zip.file('word/styles.xml', `${XML_DECL}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="맑은 고딕" w:eastAsia="맑은 고딕" w:hAnsi="맑은 고딕" w:cs="맑은 고딕"/><w:sz w:val="20"/><w:szCs w:val="20"/><w:lang w:val="ko-KR" w:eastAsia="ko-KR" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="288" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style></w:styles>`);
+    zip.file('word/document.xml', `${XML_DECL}<w:document ${NSW}><w:body>${body.join('')}${sect}</w:body></w:document>`);
+    return zip;
+  }
+
+  /** 한글(HWPX, OWPML) 문서 → JSZip 객체. 한컴오피스 한글이 저장하는 구조를 따릅니다. */
+  function makeHwpx(JSZipLib, doc) {
+    const zip = new JSZipLib();
+    const HU = (pt) => Math.round(pt * 100); // 1pt = 100 HWPUNIT
+    const { w: W, h: H } = doc.page;
+    const M = doc.margin;
+    const cw = W - 2 * M, ch = H - 2 * M;
+    const NS = 'xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hp10="http://www.hancom.co.kr/hwpml/2016/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hhs="http://www.hancom.co.kr/hwpml/2011/history" xmlns:hm="http://www.hancom.co.kr/hwpml/2011/master-page" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf/" xmlns:ooxmlchart="http://www.hancom.co.kr/hwpml/2016/ooxmlchart" xmlns:hwpunitchar="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar" xmlns:epub="http://www.idpf.org/2007/ops" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"';
+    const LANGS = ['HANGUL', 'LATIN', 'HANJA', 'JAPANESE', 'OTHER', 'SYMBOL', 'USER'];
+    const all7 = (v) => `hangul="${v}" latin="${v}" hanja="${v}" japanese="${v}" other="${v}" symbol="${v}" user="${v}"`;
+
+    // 글자 모양: 크기·굵기 조합마다 하나 (0 = 기본 10pt)
+    const chars = [{ height: 1000, bold: false }];
+    const charIdx = new Map([['1000|0', 0]]);
+    const charId = (size, bold) => {
+      const height = Math.max(100, Math.round(size * 2) * 50); // 0.5pt 단위
+      const key = `${height}|${bold ? 1 : 0}`;
+      if (!charIdx.has(key)) { charIdx.set(key, chars.length); chars.push({ height, bold }); }
+      return charIdx.get(key);
+    };
+
+    // 본문
+    const paras = [];
+    const bins = [];
+    let picSeq = 0;
+    const plain = [];
+    doc.pages.forEach((pg, pi) => {
+      const blocks = pg.blocks.length ? pg.blocks : [{ type: 'p', runs: [] }];
+      blocks.forEach((b, bi) => {
+        const pageBreak = bi === 0 && pi > 0 ? 1 : 0;
+        let runs = '';
+        let paraPr = b.type === 'img' || b.align === 'center' ? 1 : 0;
+        if (b.type === 'img') {
+          bins.push(b);
+          const bin = `image${bins.length}`;
+          const { w, h } = fitImage(b, cw, ch);
+          const iw = HU(w), ih = HU(h);
+          const id = 1000000000 + (++picSeq) * 7919;
+          runs = `<hp:run charPrIDRef="0"><hp:pic id="${id}" zOrder="${picSeq - 1}" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="${id + 1}" reverse="0"><hp:offset x="0" y="0"/><hp:orgSz width="${iw}" height="${ih}"/><hp:curSz width="0" height="0"/><hp:flip horizontal="0" vertical="0"/><hp:rotationInfo angle="0" centerX="0" centerY="0" rotateimage="1"/><hp:renderingInfo><hc:transMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/><hc:scaMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/><hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/></hp:renderingInfo><hc:img binaryItemIDRef="${bin}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/><hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="${iw}" y="0"/><hc:pt2 x="${iw}" y="${ih}"/><hc:pt3 x="0" y="${ih}"/></hp:imgRect><hp:imgClip left="0" right="0" top="0" bottom="0"/><hp:inMargin left="0" right="0" top="0" bottom="0"/><hp:imgDim dimwidth="0" dimheight="0"/><hp:effects/><hp:sz width="${iw}" widthRelTo="ABSOLUTE" height="${ih}" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:pic><hp:t/></hp:run>`;
+        } else {
+          const rs = (b.runs || []).filter((r) => r.text);
+          runs = rs.map((r) => `<hp:run charPrIDRef="${charId(r.size, r.bold)}"><hp:t>${xmlEsc(r.text.replace(/[\t\r\n]+/g, ' '))}</hp:t></hp:run>`).join('');
+          if (!runs) runs = '<hp:run charPrIDRef="0"/>';
+          plain.push(rs.map((r) => r.text).join(''));
+          if (b.heading) paraPr = b.align === 'center' ? 1 : 2;
+        }
+        paras.push({ paraPr, pageBreak, runs });
+      });
+    });
+    if (!paras.length) paras.push({ paraPr: 0, pageBreak: 0, runs: '<hp:run charPrIDRef="0"/>' });
+
+    const landscape = W > H ? 'NARROWLY' : 'WIDELY';
+    const mH = HU(M), mHF = HU(Math.min(M, 28.35));
+    const pageBorder = (t) => `<hp:pageBorderFill type="${t}" borderFillIDRef="1" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill>`;
+    const secPr = `<hp:run charPrIDRef="0"><hp:secPr id="" textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" tabStopVal="4000" tabStopUnit="HWPUNIT" outlineShapeIDRef="1" memoShapeIDRef="0" textVerticalWidthHead="0" masterPageCnt="0"><hp:grid lineGrid="0" charGrid="0" wonggojiFormat="0"/><hp:startNum pageStartsOn="BOTH" page="0" pic="0" tbl="0" equation="0"/><hp:visibility hideFirstHeader="0" hideFirstFooter="0" hideFirstMasterPage="0" border="SHOW_ALL" fill="SHOW_ALL" hideFirstPageNum="0" hideFirstEmptyLine="0" showLineNumber="0"/><hp:lineNumberShape restartType="0" countBy="0" distance="0" startNumber="0"/><hp:pagePr landscape="${landscape}" width="${HU(W)}" height="${HU(H)}" gutterType="LEFT_ONLY"><hp:margin header="${mHF}" footer="${mHF}" gutter="0" left="${mH}" right="${mH}" top="${mH}" bottom="${mH}"/></hp:pagePr><hp:footNotePr><hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar=")" supscript="0"/><hp:noteLine length="-1" type="SOLID" width="0.12 mm" color="#000000"/><hp:noteSpacing betweenNotes="283" belowLine="567" aboveLine="850"/><hp:numbering type="CONTINUOUS" newNum="1"/><hp:placement place="EACH_COLUMN" beneathText="0"/></hp:footNotePr><hp:endNotePr><hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar=")" supscript="0"/><hp:noteLine length="14692344" type="SOLID" width="0.12 mm" color="#000000"/><hp:noteSpacing betweenNotes="0" belowLine="567" aboveLine="850"/><hp:numbering type="CONTINUOUS" newNum="1"/><hp:placement place="END_OF_DOCUMENT" beneathText="0"/></hp:endNotePr>${pageBorder('BOTH')}${pageBorder('EVEN')}${pageBorder('ODD')}</hp:secPr><hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl></hp:run>`;
+    const section = paras.map((p, i) => `<hp:p id="0" paraPrIDRef="${p.paraPr}" styleIDRef="0" pageBreak="${p.pageBreak}" columnBreak="0" merged="0">${i === 0 ? secPr : ''}${p.runs}</hp:p>`).join('');
+    zip.file('mimetype', HWPX_MIME, { compression: 'STORE' }); // 반드시 맨 앞, 압축 없이
+    zip.file('version.xml', `${XML_DECL}<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" tagetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.5" application="Hancom Office Hangul" appVersion="12, 0, 0, 0"/>`);
+    zip.file('Contents/section0.xml', `${XML_DECL}<hs:sec ${NS}>${section}</hs:sec>`);
+
+    // 머리말 정보(header.xml): 글꼴 · 테두리/배경 · 글자 모양 · 탭 · 문단 모양 · 스타일
+    const font = (lang) => `<hh:fontface lang="${lang}" fontCnt="1"><hh:font id="0" face="함초롬돋움" type="TTF" isEmbedded="0"><hh:typeInfo familyType="FCAT_GOTHIC" weight="6" proportion="4" contrast="0" strokeVariation="1" armStyle="1" letterform="1" midline="1" xHeight="1"/></hh:font></hh:fontface>`;
+    const border = (id, fill) => `<hh:borderFill id="${id}" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0"><hh:slash type="NONE" Crooked="0" isCounter="0"/><hh:backSlash type="NONE" Crooked="0" isCounter="0"/><hh:leftBorder type="NONE" width="0.1 mm" color="#000000"/><hh:rightBorder type="NONE" width="0.1 mm" color="#000000"/><hh:topBorder type="NONE" width="0.1 mm" color="#000000"/><hh:bottomBorder type="NONE" width="0.1 mm" color="#000000"/><hh:diagonal type="SOLID" width="0.1 mm" color="#000000"/>${fill ? '<hc:fillBrush><hc:winBrush faceColor="none" hatchColor="#999999" alpha="0"/></hc:fillBrush>' : ''}</hh:borderFill>`;
+    const charPr = (c, id) => `<hh:charPr id="${id}" height="${c.height}" textColor="#000000" shadeColor="none" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="2"><hh:fontRef ${all7(0)}/><hh:ratio ${all7(100)}/><hh:spacing ${all7(0)}/><hh:relSz ${all7(100)}/><hh:offset ${all7(0)}/>${c.bold ? '<hh:bold/>' : ''}<hh:underline type="NONE" shape="SOLID" color="#000000"/><hh:strikeout shape="NONE" color="#000000"/><hh:outline type="NONE"/><hh:shadow type="NONE" color="#C0C0C0" offsetX="10" offsetY="10"/></hh:charPr>`;
+    const marg = (next, prev) => `<hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="${prev}" unit="HWPUNIT"/><hc:next value="${next}" unit="HWPUNIT"/></hh:margin><hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/>`;
+    // 0: 본문(양쪽 정렬) · 1: 가운데 (그림·가운데 줄) · 2: 제목(왼쪽, 위아래 여백)
+    const paraPr = (id, align, next, prev, keep) => `<hh:paraPr id="${id}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0"><hh:align horizontal="${align}" vertical="BASELINE"/><hh:heading type="NONE" idRef="0" level="0"/><hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="KEEP_WORD" widowOrphan="0" keepWithNext="${keep}" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/><hh:autoSpacing eAsianEng="0" eAsianNum="0"/><hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar">${marg(next, prev)}</hp:case><hp:default>${marg(next, prev)}</hp:default></hp:switch><hh:border borderFillIDRef="2" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/></hh:paraPr>`;
+    const header = `${XML_DECL}<hh:head ${NS} version="1.5" secCnt="1"><hh:beginNum page="1" footnote="1" endnote="1" pic="1" tbl="1" equation="1"/><hh:refList>`
+      + `<hh:fontfaces itemCnt="${LANGS.length}">${LANGS.map(font).join('')}</hh:fontfaces>`
+      + `<hh:borderFills itemCnt="2">${border(1, false)}${border(2, true)}</hh:borderFills>`
+      + `<hh:charProperties itemCnt="${chars.length}">${chars.map(charPr).join('')}</hh:charProperties>`
+      + '<hh:tabProperties itemCnt="1"><hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/></hh:tabProperties>'
+      + `<hh:paraProperties itemCnt="3">${paraPr(0, 'JUSTIFY', 600, 0, 0)}${paraPr(1, 'CENTER', 600, 0, 0)}${paraPr(2, 'LEFT', 600, 600, 1)}</hh:paraProperties>`
+      + '<hh:styles itemCnt="1"><hh:style id="0" type="PARA" name="바탕글" engName="Normal" paraPrIDRef="0" charPrIDRef="0" nextStyleIDRef="0" langID="1042" lockForm="0"/></hh:styles>'
+      + '</hh:refList><hh:compatibleDocument targetProgram="HWP201X"><hh:layoutCompatibility/></hh:compatibleDocument><hh:docOption><hh:linkinfo path="" pageInherit="0" footnoteInherit="0"/></hh:docOption><hh:trackchageConfig flags="56"/></hh:head>';
+    zip.file('Contents/header.xml', header);
+
+    bins.forEach((b, i) => zip.file(`BinData/image${i + 1}.${b.ext}`, b.data));
+    const items = bins.map((b, i) => `<opf:item id="image${i + 1}" href="BinData/image${i + 1}.${b.ext}" media-type="${b.ext === 'png' ? 'image/png' : 'image/jpg'}" isEmbeded="1"/>`).join('');
+    zip.file('Contents/content.hpf', `${XML_DECL}<opf:package ${NS} version="" unique-identifier="" id=""><opf:metadata><opf:title>${xmlEsc(doc.title || '')}</opf:title><opf:language>ko</opf:language></opf:metadata><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>${items}<opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/><opf:item id="settings" href="settings.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="header" linear="yes"/><opf:itemref idref="section0" linear="yes"/></opf:spine></opf:package>`);
+    zip.file('settings.xml', `${XML_DECL}<ha:HWPApplicationSetting xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><ha:CaretPosition listIDRef="0" paraIDRef="0" pos="0"/></ha:HWPApplicationSetting>`);
+    zip.file('Preview/PrvText.txt', plain.join('\r\n').slice(0, 1024));
+    zip.file('META-INF/container.xml', `${XML_DECL}<ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf"><ocf:rootfiles><ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/><ocf:rootfile full-path="Preview/PrvText.txt" media-type="text/plain"/></ocf:rootfiles></ocf:container>`);
+    zip.file('META-INF/manifest.xml', `${XML_DECL}<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>`);
+    return zip;
+  }
+  /* #doc-builders-end */
+
+  /** 변환용 pdf.js 문서: 글꼴 이름(굵게 여부)을 알기 위해 fontExtraProperties 로 따로 엶 */
+  async function openTextDoc(s) {
+    const lib = await U.pdfjsLib();
+    const dir = window.PDFJS_DIR;
+    const task = lib.getDocument({
+      data: new Uint8Array(await s.file.arrayBuffer()),
+      password: s.password,
+      cMapUrl: `${dir}cmaps/`,
+      cMapPacked: true,
+      standardFontDataUrl: `${dir}standard_fonts/`,
+      wasmUrl: `${dir}wasm/`,
+      iccUrl: `${dir}iccs/`,
+      enableScripting: false,
+      fontExtraProperties: true,
+    });
+    const doc = await task.promise;
+    return { doc, close: () => task.destroy() }; // pdf.js 6: 정리는 loadingTask.destroy()
+  }
+
+  /** pdf.js 원시 이미지 데이터 → 캔버스 (kind 1: 1비트 흑백, 2: RGB, 3: RGBA) */
+  function rawImageCanvas(o) {
+    const { width: w, height: h, data, kind } = o;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(w, h);
+    const d = img.data;
+    if (kind === 3) d.set(data.subarray(0, d.length));
+    else if (kind === 2) {
+      for (let i = 0, j = 0; j < d.length; i += 3, j += 4) { d[j] = data[i]; d[j + 1] = data[i + 1]; d[j + 2] = data[i + 2]; d[j + 3] = 255; }
+    } else {
+      const row = (w + 7) >> 3;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const v = (data[y * row + (x >> 3)] >> (7 - (x & 7))) & 1 ? 255 : 0;
+          const j = (y * w + x) * 4;
+          d[j] = d[j + 1] = d[j + 2] = v; d[j + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  /** pdf.js 이미지 객체는 getOperatorList 뒤에 조금 늦게 도착할 수 있어 잠시 기다림 */
+  const waitObj = (store, id, ms = 4000) => new Promise((resolve) => {
+    try {
+      if (store.has(id)) { resolve(store.get(id)); return; }
+      const t = setTimeout(() => resolve(null), ms);
+      store.get(id, (o) => { clearTimeout(t); resolve(o); });
+    } catch { resolve(null); }
+  });
+
+  // 줄 첫머리 목록 기호: 기호류는 항상 새 문단, '가.'·'1.' 류는 앞 줄이 문장 끝일 때만 (줄바꿈된 '다.' 와 구분)
+  const STRONG_BULLET = /^\s*(?:[□■○●◎◇◆▪▫◦•·∙ㆍ※＊►▶▷➢✓✔❍❏]|[\-–—*]\s|\(\d{1,3}\)|\d{1,3}\)|[①-⑳]|[㉠-㉭]|[ⅰ-ⅻⅠ-Ⅻ][.)])/;
+  const WEAK_BULLET = /^\s*(?:\d{1,3}|[가-하])[.)]\s/;
+  const SENT_END = /(?:[.!?:;)\]」』"'”’]|[다요음함임됨])\s*$/;
+  // 줄 끝 띄어쓰기를 PDF 에 남기지 않는 프로그램(한글 등)용: 어절 끝에 흔한 글자로 끝나면 띄어 씀
+  const WORD_END = /[은는이가을를에의도고서며해게로과와한할된인면지요다께만씩및등들적]$/;
+  const median = (arr) => { if (!arr.length) return 0; const a = [...arr].sort((x, y) => x - y); return a[a.length >> 1]; };
+  const roundSize = (s) => Math.min(96, Math.max(6, Math.round(s * 2) / 2));
+
+  /**
+   * PDF 한 페이지 → { w, h, blocks, scanned }
+   * 글자는 문서 원래 방향(page.rotate)으로 읽고, 글자가 없는(스캔) 페이지는 사용자가 돌린 방향 그대로 그림으로 넣음.
+   */
+  async function extractPage(tdoc, pageNo, userRot, withImages) {
+    const lib = await U.pdfjsLib();
+    const { OPS, Util } = lib;
+    const page = await tdoc.getPage(pageNo);
+    const vp = page.getViewport({ scale: 1, rotation: page.rotate });
+    const full = page.getViewport({ scale: 1, rotation: norm(page.rotate + userRot) });
+    const W = vp.width, H = vp.height;
+    const [tc, ops] = await Promise.all([page.getTextContent(), page.getOperatorList()]);
+
+    // 굵은 글꼴 판별 (글꼴 이름에 Bold/Black/Heavy 등)
+    const boldCache = new Map();
+    const isBold = (id) => {
+      if (boldCache.has(id)) return boldCache.get(id);
+      let b = false;
+      try {
+        if (page.commonObjs.has(id)) {
+          const f = page.commonObjs.get(id);
+          b = !!(f.bold || f.black || /bold|black|heavy|semib|demib|extrab|ultrab/i.test(f.name || ''));
+        }
+      } catch { /* 글꼴 정보가 없으면 보통 굵기 */ }
+      boldCache.set(id, b);
+      return b;
+    };
+
+    /* ---- 글자 조각 ---- */
+    let items = [];
+    for (const it of tc.items) {
+      if (!it.str) continue;
+      const m = Util.transform(vp.transform, it.transform);
+      const size = Math.hypot(m[2], m[3]);
+      if (!(size > 1)) continue;
+      const ang = Math.atan2(m[1], m[0]);
+      items.push({ str: it.str, x: m[4], y: m[5], x1: m[4] + it.width * Math.cos(ang), size, bold: isBold(it.fontName) });
+    }
+    const chars = items.reduce((n, it) => n + it.str.replace(/\s/g, '').length, 0);
+
+    /* ---- 줄 만들기: 기준선이 가까운 조각끼리 ---- */
+    items.sort((a, b) => a.y - b.y || a.x - b.x);
+    const lines = [];
+    for (const it of items) {
+      let line = null;
+      for (let k = lines.length - 1; k >= 0 && k >= lines.length - 4; k--) {
+        const L = lines[k];
+        if (Math.abs(L.y - it.y) <= 0.45 * Math.min(L.size, it.size)) { line = L; break; }
+      }
+      if (!line) { line = { y: it.y, size: it.size, items: [] }; lines.push(line); }
+      line.items.push(it);
+    }
+    for (const L of lines) {
+      L.items.sort((a, b) => a.x - b.x);
+      // 같은 글자를 살짝 비켜 두 번 찍은 '가짜 굵게'는 하나로 합치고 굵게 표시
+      const arr = [];
+      for (const it of L.items) {
+        const prev = arr[arr.length - 1];
+        if (prev && it.str === prev.str && Math.abs(it.x - prev.x) < 0.3 * it.size) { prev.bold = true; continue; }
+        arr.push({ ...it });
+      }
+      const runs = [];
+      let text = '';
+      let prev = null;
+      let wsum = 0, ssum = 0, bsum = 0;
+      for (const it of arr) {
+        let s = it.str;
+        if (prev) {
+          const gap = it.x - prev.x1;
+          if (gap > 0.15 * it.size && !/\s$/.test(text) && !/^\s/.test(s)) s = (gap > 2.5 * it.size ? '    ' : ' ') + s;
+        } else s = s.replace(/^\s+/, '');
+        if (!s) { prev = it; continue; }
+        const size = roundSize(it.size);
+        const last = runs[runs.length - 1];
+        if (last && last.bold === it.bold && Math.abs(last.size - size) < 0.6) last.text += s;
+        else runs.push({ text: s, size, bold: it.bold });
+        text += s;
+        const n = it.str.replace(/\s/g, '').length;
+        wsum += n; ssum += n * it.size; bsum += it.bold ? n : 0;
+        prev = it;
+      }
+      L.runs = runs;
+      L.text = text;
+      L.x0 = arr.length ? arr[0].x : 0;
+      L.x1 = arr.reduce((mx, it) => Math.max(mx, it.x1), L.x0);
+      L.size = wsum ? ssum / wsum : L.size;
+      L.bold = wsum ? bsum / wsum >= 0.6 : false;
+    }
+    const textLines = lines.filter((L) => L.text.trim());
+    const left = textLines.length ? Math.min(...textLines.map((L) => L.x0)) : 0;
+    const right = textLines.length ? Math.max(...textLines.map((L) => L.x1)) : W;
+    const body = median(textLines.flatMap((L) => Array(Math.min(50, Math.max(1, L.text.length))).fill(L.size))) || 10;
+
+    /* ---- 문단 만들기 ---- */
+    // 꽉 찬 줄이 띄어쓰기로 끝나는 경우가 있으면, 그 PDF 는 줄 끝 공백을 그대로 담는 방식(워드 등)
+    const explicitSpaces = textLines.some((L) => /\s$/.test(L.text) && L.x1 > right - 2.5 * L.size);
+    const paras = [];
+    let P = null;
+    textLines.forEach((L, i) => {
+      const prev = i ? textLines[i - 1] : null;
+      let join = false;
+      if (P && prev) {
+        const pitch = L.y - prev.y;
+        const big = Math.max(L.size, prev.size);
+        const sameStyle = Math.abs(L.size - prev.size) <= 0.15 * prev.size && L.bold === prev.bold;
+        const close = pitch > 0 && pitch < 1.8 * big;
+        const prevFull = prev.x1 > right - 2.5 * prev.size;
+        const bullet = STRONG_BULLET.test(L.text) || (WEAK_BULLET.test(L.text) && SENT_END.test(prev.text));
+        join = sameStyle && close && prevFull && !bullet
+          && L.x0 > P.x0 - 1.5 * L.size && L.x0 < P.x0 + 4 * L.size
+          && !(P.pitch && pitch > P.pitch * 1.35);
+        if (join) {
+          P.pitch = P.pitch || pitch;
+          // 줄 사이 띄어쓰기: 앞 줄 끝에 여백이 있었거나 영문/숫자끼리 이어지면 한 칸, 한글끼리 꽉 찬 줄이면 붙임
+          let sep = '';
+          if (!/\s$/.test(P.text) && !/^\s/.test(L.text)) {
+            const roomy = prev.x1 < right - 1.1 * prev.size;
+            const latin = /[A-Za-z0-9,.;:!?)\]'"]$/.test(P.text) && /^[A-Za-z0-9(\['"]/.test(L.text);
+            let guess = false;
+            if (!explicitSpaces && /[가-힣]$/.test(P.text) && /^[가-힣A-Za-z0-9]/.test(L.text)) {
+              const lastWord = P.text.split(/\s+/).pop();
+              guess = lastWord.length >= 2 && WORD_END.test(lastWord);
+            }
+            if (roomy || latin || guess) sep = ' ';
+          }
+          const runs = L.runs.map((r) => ({ ...r }));
+          if (sep && runs.length) runs[0].text = sep + runs[0].text;
+          runs.forEach((r) => {
+            const tail = P.runs[P.runs.length - 1];
+            if (tail && tail.bold === r.bold && Math.abs(tail.size - r.size) < 0.6) tail.text += r.text;
+            else P.runs.push(r);
+          });
+          P.text += sep + L.text;
+          P.lines.push(L);
+        }
+      }
+      if (!join) {
+        P = { lines: [L], x0: L.x0, text: L.text, runs: L.runs.map((r) => ({ ...r })), size: L.size, bold: L.bold, top: L.y - L.size, pitch: 0 };
+        paras.push(P);
+      }
+    });
+    const blocks = paras.map((p) => {
+      const L = p.lines[0];
+      const single = p.lines.length === 1;
+      const cx = (L.x0 + L.x1) / 2;
+      const center = single && Math.abs(cx - (left + right) / 2) < 1.5 * L.size && L.x0 > left + 3 * L.size && (L.x1 - L.x0) < 0.85 * (right - left);
+      const heading = p.size >= body * 1.25 || (p.bold && single && p.size >= body * 1.05 && p.text.length < 60);
+      const runs = p.runs.map((r) => ({ ...r }));
+      if (runs.length) runs[runs.length - 1].text = runs[runs.length - 1].text.replace(/\s+$/, '');
+      return { type: 'p', align: center ? 'center' : 'left', heading, runs, top: p.top };
+    });
+
+    /* ---- 글자가 없는 페이지(스캔본): 페이지 전체를 그림으로 ---- */
+    if (chars < 3) {
+      page.cleanup();
+      if (ops.fnArray.length < 3) return { w: full.width, h: full.height, blocks: [], scanned: false };
+      const c = await renderForExport(tdoc, pageNo, 150 / 72, userRot);
+      const blob = await U.canvasToBlob(c, 'image/jpeg', 0.85);
+      c.width = c.height = 0;
+      return { w: full.width, h: full.height, scanned: true, blocks: [{ type: 'img', data: new Uint8Array(await blob.arrayBuffer()), ext: 'jpg', w: full.width, h: full.height }] };
+    }
+
+    /* ---- 이미지: 그리기 명령을 따라가며 위치·크기 계산 ---- */
+    if (withImages) {
+      let ctm = [1, 0, 0, 1, 0, 0];
+      const stack = [];
+      const found = [];
+      const { fnArray, argsArray } = ops;
+      for (let i = 0; i < fnArray.length; i++) {
+        const fn = fnArray[i];
+        const args = argsArray[i];
+        if (fn === OPS.save) stack.push(ctm);
+        else if (fn === OPS.restore) ctm = stack.pop() || ctm;
+        else if (fn === OPS.transform) ctm = Util.transform(ctm, args);
+        else if (fn === OPS.paintFormXObjectBegin) { stack.push(ctm); if (args?.[0]?.length === 6) ctm = Util.transform(ctm, args[0]); }
+        else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || ctm;
+        else if (fn === OPS.beginGroup) { stack.push(ctm); if (args?.[0]?.matrix?.length === 6) ctm = Util.transform(ctm, args[0].matrix); }
+        else if (fn === OPS.endGroup) ctm = stack.pop() || ctm;
+        else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject) {
+          found.push({ M: Util.transform(vp.transform, ctm), ref: fn === OPS.paintImageXObject ? args[0] : null, inline: fn === OPS.paintInlineImageXObject ? args[0] : null });
+        }
+      }
+      const seen = new Set();
+      for (const f of found) {
+        const { M } = f;
+        const xs = [M[4], M[0] + M[4], M[2] + M[4], M[0] + M[2] + M[4]];
+        const ys = [M[5], M[1] + M[5], M[3] + M[5], M[1] + M[3] + M[5]];
+        let bx = Math.min(...xs), by = Math.min(...ys);
+        let bw = Math.max(...xs) - bx, bh = Math.max(...ys) - by;
+        if (bw < 12 || bh < 12) continue; // 아주 작은 점·선 이미지
+        if (bx > W || by > H || bx + bw < 0 || by + bh < 0) continue; // 페이지 밖
+        if (bw * bh > 0.85 * W * H && chars > 20) continue; // 글자가 있는 페이지의 전체 배경(스캔 + 글자층)
+        const key = `${f.ref}|${Math.round(bx)}|${Math.round(by)}|${Math.round(bw)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        let obj = f.inline;
+        if (f.ref) obj = await waitObj(String(f.ref).startsWith('g_') ? page.commonObjs : page.objs, f.ref);
+        if (!obj || !obj.width || !obj.height) continue;
+        const iw = obj.width, ih = obj.height;
+        if (iw < 16 || ih < 16) continue;
+        const srcEl = obj.bitmap || (obj.data ? rawImageCanvas(obj) : null);
+        if (!srcEl) continue;
+        // 원본 해상도를 살리되 너무 크지 않게
+        let s = Math.max(iw / bw, ih / bh);
+        s = Math.min(Math.max(s, 1), 4);
+        s = Math.min(s, 2400 / bw, 2400 / bh);
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(bw * s));
+        c.height = Math.max(1, Math.round(bh * s));
+        const ctx = c.getContext('2d');
+        const jpeg = c.width * c.height > 700000;
+        if (jpeg) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+        ctx.setTransform(s, 0, 0, s, -bx * s, -by * s);
+        ctx.transform(M[0], M[1], M[2], M[3], M[4], M[5]);
+        ctx.transform(1 / iw, 0, 0, -1 / ih, 0, 1); // pdf.js 와 같은 방식: 이미지 첫 줄이 위
+        ctx.drawImage(srcEl, 0, 0, iw, ih);
+        if (srcEl instanceof HTMLCanvasElement) srcEl.width = srcEl.height = 0;
+        const blob = await U.canvasToBlob(c, jpeg ? 'image/jpeg' : 'image/png', 0.9);
+        c.width = c.height = 0;
+        blocks.push({ type: 'img', data: new Uint8Array(await blob.arrayBuffer()), ext: jpeg ? 'jpg' : 'png', w: bw, h: bh, top: by });
+      }
+    }
+    page.cleanup();
+    blocks.sort((a, b) => a.top - b.top);
+    blocks.forEach((b) => { delete b.top; });
+    return { w: full.width, h: full.height, blocks, scanned: false };
+  }
+
+  /** 이미지 파일 페이지 → 블록 하나 */
+  async function imagePageBlocks(s, rot) {
+    const img = await U.loadImage(s.file);
+    const c = rotatedCanvas(img, s.w, s.h, rot, false);
+    const big = c.width * c.height > 700000;
+    let out = c;
+    if (big) { // 큰 사진은 JPG 로 (흰 배경)
+      out = document.createElement('canvas');
+      out.width = c.width; out.height = c.height;
+      const ctx = out.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(c, 0, 0);
+    }
+    const blob = await U.canvasToBlob(out, big ? 'image/jpeg' : 'image/png', 0.9);
+    const w = out.width * 0.75, h = out.height * 0.75; // 96dpi 기준
+    c.width = c.height = 0;
+    out.width = out.height = 0;
+    return { w: A4[0], h: A4[1], blocks: [{ type: 'img', data: new Uint8Array(await blob.arrayBuffer()), ext: big ? 'jpg' : 'png', w, h }], scanned: false };
+  }
+
+  U.$$('#pw-conv-fmt button').forEach((b) => b.addEventListener('click', () => {
+    convFmt = b.dataset.v;
+    U.$$('#pw-conv-fmt button').forEach((x) => x.classList.toggle('active', x === b));
+    renderStatus();
+  }));
+
+  const convBtn = $('#pw-conv-run');
+  convBtn.addEventListener('click', () => U.busy(convBtn, async () => {
+    const ls = live();
+    const sel = ls.filter((p) => selected.has(p.uid));
+    const targets = sel.length ? sel : ls;
+    if (!targets.length) U.fail('변환할 페이지가 없습니다');
+    const fmt = convFmt;
+    const withImages = $('#pw-conv-images').checked;
+    const raw = $('#pw-conv-name').value.trim() || $('#pw-conv-name').placeholder;
+    const base = safeName(raw.replace(/\.(docx|hwpx|pdf)$/i, '')) || 'document';
+    const name = `${base}.${fmt}`;
+    const label = fmt === 'hwpx' ? '한글(HWPX)' : 'Word(DOCX)';
+    const r = await U.withProgress(`${label}로 변환`, async (p) => {
+      const docs = new Map();
+      const pagesOut = [];
+      let scanned = 0;
+      try {
+        for (let k = 0; k < targets.length; k++) {
+          p.set((k / targets.length) * 0.88, `${k + 1}/${targets.length}쪽 글자·이미지 읽는 중`);
+          const t = targets[k];
+          const s = srcOf(t);
+          if (s.kind === 'pdf') {
+            if (!docs.has(s.id)) docs.set(s.id, await openTextDoc(s));
+            const out = await extractPage(docs.get(s.id).doc, t.index + 1, t.rot, withImages);
+            if (out.scanned) scanned++;
+            pagesOut.push(out);
+          } else {
+            pagesOut.push(await imagePageBlocks(s, t.rot));
+          }
+          await yieldUI();
+        }
+      } finally {
+        for (const d of docs.values()) d.close();
+      }
+      const firstPdf = targets.findIndex((t) => srcOf(t).kind === 'pdf');
+      const pg = firstPdf >= 0 ? pagesOut[firstPdf] : { w: A4[0], h: A4[1] };
+      const doc = { title: base, page: { w: pg.w, h: pg.h }, margin: 56.7, pages: pagesOut };
+      p.set(0.9, '문서 파일 만드는 중');
+      await yieldUI();
+      const zip = fmt === 'hwpx' ? makeHwpx(JSZip, doc) : makeDocx(JSZip, doc);
+      const blob = await zip.generateAsync(
+        { type: 'blob', mimeType: fmt === 'hwpx' ? HWPX_MIME : DOCX_MIME, compression: 'DEFLATE', compressionOptions: { level: 6 } },
+        (m) => p.set(0.9 + 0.1 * (m.percent / 100), '문서 파일 만드는 중'),
+      );
+      U.download(blob, name, fmt === 'hwpx' ? HWPX_MIME : DOCX_MIME);
+      return { n: targets.length, scanned, size: blob.size };
+    }, { doneText: (res) => `${name} · ${res.n}쪽 · ${U.fmtBytes(res.size)}` });
+    U.toast(`${name} 저장 · ${r.n}쪽${r.scanned ? ` · 글자가 없는 ${r.scanned}쪽은 그림으로 넣었습니다` : ''}`, 'ok', 4500);
   }));
 
   /* ======================= 시작 ======================= */

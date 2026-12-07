@@ -237,8 +237,14 @@
       throw e;
     }
   };
-  /** 긴 반복 작업 중간에 화면이 그려질 틈을 줍니다. */
-  U.tick = () => new Promise((r) => setTimeout(r, 0));
+  /**
+   * 긴 반복 작업 중간에 화면이 그려질 틈을 줍니다.
+   * setTimeout 은 숨겨진 탭에서 1초 가까이 늦춰지므로 MessageChannel 로 양보합니다.
+   */
+  const tickQueue = [];
+  const tickChannel = new MessageChannel();
+  tickChannel.port1.onmessage = () => tickQueue.shift()?.();
+  U.tick = () => new Promise((r) => { tickQueue.push(r); tickChannel.port2.postMessage(0); });
 
   /** 버튼을 잠그고 스피너를 보여주며 비동기 작업 실행. 오류는 토스트로 표시. */
   U.busy = async (btn, fn) => {
@@ -490,6 +496,8 @@
       U.fail('PDF를 열 수 없습니다. 손상되었거나 PDF가 아닌 파일일 수 있습니다');
     }
   };
+  /** pdf.js 문서 정리 (pdf.js 6 은 문서가 아니라 loadingTask 를 destroy 해야 함) */
+  U.pdfjsClose = (doc) => { try { doc?.loadingTask?.destroy(); } catch { /* 무시 */ } };
   /** pdf.js 페이지를 캔버스로 렌더. width 기준 px(디바이스 픽셀 비율 반영). */
   U.pdfRenderPage = async (pdf, pageNo, { width = 160, scale, rotation = 0 } = {}) => {
     const page = await pdf.getPage(pageNo);
