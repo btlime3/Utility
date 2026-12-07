@@ -1,9 +1,13 @@
-"""도구 목록(레지스트리).
+"""앱(기능 묶음) 목록.
 
-새 도구를 추가하려면:
-  1) 아래 TOOLS 에 항목을 추가하고
-  2) templates/tools/<category>-<slug>.html 템플릿을 만들고
-  3) static/js/tools/<category>-<slug>.js 스크립트를 만들면 됩니다.
+홈 화면의 큰 버튼 하나가 앱 하나입니다. 앱 페이지 안에서는 상단 탭/도구 막대로
+세부 기능을 고릅니다. 세부 기능은 URL 해시(#id)로 바로 열 수 있습니다. 예: /text#openssl
+
+새 앱을 추가하려면:
+  1) 아래 APPS 에 항목을 추가하고
+  2) templates/apps/<id>.html 템플릿 (app_base.html 상속)
+  3) static/js/apps/<id>.js 스크립트
+  4) (선택) static/css/apps/<id>.css 를 만들고 css=True 로 지정합니다.
 """
 from __future__ import annotations
 
@@ -18,36 +22,37 @@ VENDOR_SCRIPTS: dict[str, list[str]] = {
 
 
 @dataclass(frozen=True)
-class Category:
-    id: str
+class Feature:
+    id: str  # 페이지 안 탭/모드 id → /<app>#<id>
     name: str
-    desc: str
 
 
 @dataclass(frozen=True)
-class Tool:
-    category: str
-    slug: str
-    name: str
+class App:
+    id: str
+    name: str  # 메뉴에 쓰는 짧은 이름
+    title: str  # 페이지 제목
     desc: str
-    keywords: str = ""
+    features: tuple[Feature, ...]
     libs: tuple[str, ...] = field(default_factory=tuple)
-
-    @property
-    def key(self) -> str:
-        return f"{self.category}-{self.slug}"
+    wide: bool = False  # 작업 공간형 페이지(넓은 화면)
+    css: bool = False  # static/css/apps/<id>.css 사용
 
     @property
     def url(self) -> str:
-        return f"/{self.category}/{self.slug}"
+        return f"/{self.id}"
 
     @property
     def template(self) -> str:
-        return f"tools/{self.key}.html"
+        return f"apps/{self.id}.html"
 
     @property
     def script(self) -> str:
-        return f"js/tools/{self.key}.js"
+        return f"js/apps/{self.id}.js"
+
+    @property
+    def stylesheet(self) -> str:
+        return f"css/apps/{self.id}.css"
 
     @property
     def vendor_scripts(self) -> list[str]:
@@ -57,51 +62,51 @@ class Tool:
         return out
 
 
-CATEGORIES: list[Category] = [
-    Category("pdf", "PDF", "병합 · 분할 · 페이지 추출 · 회전"),
-    Category("image", "이미지", "자르기 · 합치기 · 텍스트 · 용량 줄이기"),
-    Category("calc", "계산기", "퍼센트 · 할인율"),
-    Category("text", "텍스트 · 개발", "해시 · Base64"),
+APPS: list[App] = [
+    App(
+        "pdf", "PDF", "PDF 편집",
+        "PDF를 한 화면에 올려 병합·분할·페이지 추출을 하고, 이미지와 서로 변환합니다.",
+        (
+            Feature("merge", "병합"),
+            Feature("split", "분할"),
+            Feature("extract", "페이지 추출"),
+            Feature("merge", "회전 · 삭제 · 순서"),
+            Feature("images", "PDF → 이미지"),
+            Feature("merge", "이미지 → PDF"),
+        ),
+        libs=("pdf-lib", "pdfjs", "jszip"), wide=True, css=True,
+    ),
+    App(
+        "image", "이미지", "이미지 편집",
+        "자르기·합치기·텍스트·펜 그리기를 한 곳에서. 저장할 때 용량 줄이기와 형식 변환까지.",
+        (
+            Feature("crop", "자르기"),
+            Feature("merge", "합치기"),
+            Feature("text", "텍스트"),
+            Feature("pen", "펜 그리기"),
+            Feature("save", "용량 줄이기 · 형식 변환"),
+        ),
+        libs=("jszip",), wide=True, css=True,
+    ),
+    App(
+        "calc", "계산기", "계산기",
+        "퍼센트와 할인율을 입력하는 즉시 계산합니다.",
+        (
+            Feature("percent", "퍼센트"),
+            Feature("discount", "할인율"),
+        ),
+    ),
+    App(
+        "text", "텍스트", "텍스트",
+        "해시, Base64 변환, 난수와 OpenSSL 방식 랜덤 값을 만듭니다.",
+        (
+            Feature("hash", "해시"),
+            Feature("base64", "Base64"),
+            Feature("random", "난수"),
+            Feature("openssl", "OpenSSL rand"),
+        ),
+    ),
 ]
 
-TOOLS: list[Tool] = [
-    # PDF
-    Tool("pdf", "merge", "PDF 병합", "여러 PDF 파일을 원하는 순서로 하나로 합칩니다.",
-         "합치기 merge combine", ("pdf-lib",)),
-    Tool("pdf", "split", "PDF 분할", "페이지 범위나 N페이지 단위로 PDF를 여러 파일로 나눕니다.",
-         "자르기 나누기 split", ("pdf-lib", "jszip")),
-    Tool("pdf", "extract", "페이지 추출", "필요한 페이지만 골라 새 PDF로 저장합니다.",
-         "추출 extract pages 선택", ("pdf-lib", "pdfjs")),
-    Tool("pdf", "organize", "페이지 회전 · 삭제 · 순서", "페이지를 회전·삭제하거나 순서를 바꿔 저장합니다.",
-         "회전 rotate 삭제 delete 정렬 순서 organize", ("pdf-lib", "pdfjs")),
-    Tool("pdf", "from-images", "이미지 → PDF", "JPG/PNG 이미지를 한 장씩 PDF 페이지로 만듭니다.",
-         "jpg png 변환 convert", ("pdf-lib",)),
-    Tool("pdf", "to-images", "PDF → 이미지", "PDF 각 페이지를 PNG/JPG 이미지로 변환합니다.",
-         "png jpg 변환 convert render", ("pdfjs", "jszip")),
-    # 이미지
-    Tool("image", "crop", "이미지 자르기", "드래그로 영역을 선택해 이미지를 잘라냅니다.",
-         "crop 크롭 자르기 비율"),
-    Tool("image", "merge", "이미지 합치기", "여러 이미지를 가로·세로·격자로 이어 붙입니다.",
-         "merge 이어붙이기 콜라주 collage"),
-    Tool("image", "annotate", "텍스트 추가 · 그리기", "이미지 위에 글자를 넣고 펜으로 그립니다.",
-         "text draw 그리기 펜 낙서 도형 annotate"),
-    Tool("image", "compress", "이미지 용량 줄이기", "화질·크기를 조절해 이미지 용량을 줄이고 형식을 바꿉니다.",
-         "압축 compress resize 리사이즈 webp jpg 변환"),
-    # 계산기
-    Tool("calc", "percent", "퍼센트 계산기", "비율, 증감률, 몇 퍼센트인지 바로 계산합니다.",
-         "percent 퍼센트 비율 증감 백분율"),
-    Tool("calc", "discount", "할인율 계산기", "정가와 할인율로 할인가를, 판매가로 할인율을 계산합니다.",
-         "discount 할인 세일 가격 sale"),
-    # 텍스트 · 개발
-    Tool("text", "hash", "해시 생성기", "MD5 · SHA 해시를 만들고 원하는 길이로 자릅니다. 랜덤 문자열도 생성.",
-         "hash md5 sha256 sha512 sha1 random 랜덤 토큰"),
-    Tool("text", "base64", "Base64 변환기", "텍스트·파일을 Base64로 인코딩하거나 디코딩합니다.",
-         "base64 encode decode 인코딩 디코딩"),
-]
-
-TOOLS_BY_PATH: dict[tuple[str, str], Tool] = {(t.category, t.slug): t for t in TOOLS}
-CATEGORY_BY_ID: dict[str, Category] = {c.id: c for c in CATEGORIES}
-
-
-def tools_in(category_id: str) -> list[Tool]:
-    return [t for t in TOOLS if t.category == category_id]
+APP_BY_ID: dict[str, App] = {a.id: a for a in APPS}
+FEATURE_COUNT = len({(a.id, f.name) for a in APPS for f in a.features})

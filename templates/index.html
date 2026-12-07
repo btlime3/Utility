@@ -1,36 +1,24 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="hero">
-  <span class="hero-badge"><span class="pulse-dot"></span>도구 {{ tools|length }}가지</span>
+  <span class="hero-badge"><span class="pulse-dot"></span>기능 {{ feature_count }}가지</span>
   <h1>필요한 도구를 바로, <span class="grad-text">가볍게</span></h1>
   <p class="muted">설치·가입 없이 바로 사용하세요.</p>
-  <div class="search">
-    <span data-icon="search"></span>
-    <input type="search" id="tool-search" placeholder="도구 검색 (예: PDF 병합, 압축, sha256)" autocomplete="off" aria-label="도구 검색">
-  </div>
 </section>
 
-{% set n = namespace(i=0) %}
-{% for c in categories %}
-<section class="cat-section" id="{{ c.id }}" data-cat>
-  <div class="cat-head">
-    <span class="cat-icon cat-{{ c.id }}" data-icon="cat-{{ c.id }}"></span>
-    <h2>{{ c.name }}</h2>
-    <span class="muted small">{{ c.desc }}</span>
-  </div>
-  <div class="tool-grid">
-    {% for t in tools_in(c.id) %}
-    <a class="tool-card" href="{{ t.url }}" style="--i: {{ n.i }}" data-search="{{ (t.name ~ ' ' ~ t.desc ~ ' ' ~ t.keywords ~ ' ' ~ c.name)|lower }}">{% set n.i = n.i + 1 %}
-      <span class="tool-card-icon cat-{{ c.id }}" data-icon="cat-{{ c.id }}"></span>
-      <span class="tool-card-body">
-        <strong>{{ t.name }}</strong>
-        <span class="muted small">{{ t.desc }}</span>
-      </span>
-    </a>
-    {% endfor %}
-  </div>
-</section>
-{% endfor %}
-<p class="empty-search muted" id="no-result" hidden>검색 결과가 없습니다.</p>
+<div class="app-grid">
+  {% for a in apps %}
+  <article class="app-card" style="--i: {{ loop.index0 }}">
+    <div class="app-card-top">
+      <span class="app-icon cat-{{ a.id }}" data-icon="cat-{{ a.id }}"></span>
+      <span class="app-card-go" data-icon="arrow-right"></span>
+    </div>
+    <h2><a class="app-card-link" href="{{ a.url }}">{{ a.title }}</a></h2>
+    <p class="muted small">{{ a.desc }}</p>
+    <div class="app-card-features">
+      {% for f in a.features %}<a href="{{ a.url }}#{{ f.id }}">{{ f.name }}</a>{% endfor %}
+    </div>
+  </article>
+  {% endfor %}
+</div>
 {% endblock %}
-{% block scripts %}<script src="{{ static_url('js/index.js') }}"></script>{% endblock %}

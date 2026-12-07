@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block head %}
+{% if app.css %}<link rel="stylesheet" href="{{ static_url(app.stylesheet) }}">{% endif %}
+{% block app_head %}{% endblock %}
+{% endblock %}
+
+{% block content %}
+<div class="app-head">
+  <span class="app-icon cat-{{ app.id }}" data-icon="cat-{{ app.id }}"></span>
+  <div class="app-head-text">
+    <h1>{{ app.title }}</h1>
+    <p class="muted small">{{ app.desc }}</p>
+  </div>
+</div>
+
+<div class="app-body" id="app">
+  {% block app %}{% endblock %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% for s in app.vendor_scripts %}<script src="{{ static_url(s) }}"></script>
+{% endfor %}<script src="{{ static_url(app.script) }}"></script>
+{% endblock %}

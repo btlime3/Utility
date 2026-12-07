@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% if page_title %}{{ page_title }} · {% endif %}{{ site_name }}</title>
-  <meta name="description" content="PDF · 이미지 · 계산기 · 해시 · Base64 등 자주 쓰는 도구 모음.">
+  <meta name="description" content="PDF 편집, 이미지 편집, 계산기, 해시 · Base64 · 난수 등 자주 쓰는 도구 모음.">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="{{ static_url('favicon.svg') }}" type="image/svg+xml">
@@ -23,13 +23,13 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="/"><span class="brand-mark">U</span><span>Utility</span></a>
-      <nav class="header-nav" aria-label="카테고리">
-        {% for c in categories %}<a href="/#{{ c.id }}">{{ c.name }}</a>{% endfor %}
+      <nav class="header-nav" aria-label="도구">
+        {% for a in apps %}<a href="{{ a.url }}"{% if app and app.id == a.id %} aria-current="page"{% endif %}>{{ a.name }}</a>{% endfor %}
       </nav>
     </div>
   </header>
 
-  <main class="container main">
+  <main class="container main{% if app and app.wide %} wide{% endif %}">
     {% block content %}{% endblock %}
   </main>
 

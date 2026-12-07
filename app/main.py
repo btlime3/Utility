@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .tools import CATEGORIES, CATEGORY_BY_ID, TOOLS, TOOLS_BY_PATH, tools_in
+from .tools import APP_BY_ID, APPS, FEATURE_COUNT
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
@@ -46,10 +46,8 @@ templates = Jinja2Templates(directory=BASE_DIR / "templates")
 templates.env.globals.update(
     site_name=SITE_NAME,
     copyright_owner=COPYRIGHT_OWNER,
-    categories=CATEGORIES,
-    category_by_id=CATEGORY_BY_ID,
-    tools=TOOLS,
-    tools_in=tools_in,
+    apps=APPS,
+    feature_count=FEATURE_COUNT,
     static_url=static_url,
 )
 
@@ -101,16 +99,12 @@ async def robots():
     return "User-agent: *\nAllow: /\n"
 
 
-@app.get("/{category}/{slug}", response_class=HTMLResponse)
-async def tool_page(request: Request, category: str, slug: str):
-    tool = TOOLS_BY_PATH.get((category, slug))
-    if tool is None:
+@app.get("/{app_id}", response_class=HTMLResponse)
+async def app_page(request: Request, app_id: str):
+    item = APP_BY_ID.get(app_id)
+    if item is None:
         raise StarletteHTTPException(status_code=404)
-    return templates.TemplateResponse(
-        request,
-        tool.template,
-        {"tool": tool, "category": CATEGORY_BY_ID[tool.category], "page_title": tool.name},
-    )
+    return templates.TemplateResponse(request, item.template, {"app": item, "page_title": item.title})
 
 
 @app.exception_handler(StarletteHTTPException)
