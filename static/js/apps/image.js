@@ -102,7 +102,14 @@
 
   async function addFiles(files) {
     const added = [];
+    const totalBytes = files.reduce((a, f) => a + (f.size || 0), 0);
+    // 여러 장이거나 큰 파일이면 진행 표시 (화면은 계속 쓸 수 있음)
+    const prog = files.length > 1 || totalBytes > 8 * 1024 * 1024 ? U.progress('이미지 불러오기', { fraction: 0, label: `0/${files.length}장` }) : null;
+    let i = 0;
     for (const f of files) {
+      prog?.set(i / files.length, `${i + 1}/${files.length}장 · ${f.name || '이미지'}`);
+      i++;
+      await U.tick();
       try {
         const img = await U.loadImage(f);
         let w = img.naturalWidth || 1024, h = img.naturalHeight || 1024;
@@ -115,6 +122,7 @@
         U.toast(`${f.name || '이미지'}: 열 수 없는 이미지입니다`, 'error');
       }
     }
+    if (prog) { if (added.length) prog.done(`${added.length}장 열었습니다`); else prog.fail('열 수 있는 이미지가 없습니다'); }
     if (added.length) openDocs(added);
   }
 
@@ -1492,8 +1500,11 @@
     const L = mergeLayout(items);
     const s = fitScale(L.W, L.H);
     if (s < 1) U.toast('결과가 너무 커서 비율을 유지한 채 줄였습니다');
+    const prog = U.progress('이미지 합치기', { label: `${items.length}장 · ${Math.round(L.W * s)}×${Math.round(L.H * s)}px` });
+    await U.tick();
     const c = makeCanvas(Math.max(1, Math.round(L.W * s)), Math.max(1, Math.round(L.H * s)));
     paintMerge(c.getContext('2d'), L, s);
+    prog.done('새 이미지로 추가했습니다');
     const d = newDoc(c, { name: 'merged.png', type: 'image/png' });
     docs.push(d);
     setTool('select');
@@ -1844,7 +1855,11 @@
     el.ico.addEventListener('change', schedule);
 
     q('#sv-go').addEventListener('click', (e) => U.busy(e.currentTarget, async () => {
-      const r = await encodeCached();
+      const slow = opts().target > 0 || src.width * src.height > 12e6;
+      const prog = slow ? U.progress('이미지 저장', { label: opts().target > 0 ? '목표 용량에 맞추는 중' : '인코딩 중' }) : null;
+      let r;
+      try { r = await encodeCached(); } catch (err) { prog?.fail(); throw err; }
+      prog?.done(U.fmtBytes(r.blob.size));
       remember();
       const name = (el.name.value.trim() || U.baseName(d.name)).replace(/[\\/:*?"<>|]+/g, '_');
       U.download(r.blob, `${name}.${FMT[save.fmt].ext}`);
@@ -1862,16 +1877,19 @@
       remember();
       const zip = new window.JSZip();
       const used = new Set();
-      let total = 0;
-      for (const doc of docs) {
-        const r = await encode(doc === d ? src : flatten(doc), o);
-        total += r.blob.size;
-        zip.file(uniqueName(`${U.baseName(doc.name).replace(/[\\/:*?"<>|]+/g, '_')}.${FMT[o.fmt].ext}`, used), r.blob);
-      }
-      const blob = await zip.generateAsync({ type: 'blob' });
+      m.close(); // 창을 닫고 진행 상황은 오른쪽 아래 카드로 보여 줌 (그동안 편집기는 계속 쓸 수 있음)
+      const blob = await U.withProgress(`이미지 ${docs.length}장 ZIP으로 저장`, async (p) => {
+        const list = docs.slice();
+        for (let i = 0; i < list.length; i++) {
+          const doc = list[i];
+          p.set(i / (list.length + 1), `${i + 1}/${list.length}장 · ${doc.name}`);
+          await U.tick();
+          const r = await encode(doc === d ? src : flatten(doc), o);
+          zip.file(uniqueName(`${U.baseName(doc.name).replace(/[\\/:*?"<>|]+/g, '_')}.${FMT[o.fmt].ext}`, used), r.blob);
+        }
+        return zip.generateAsync({ type: 'blob' }, (meta) => p.set((list.length + meta.percent / 100) / (list.length + 1), 'ZIP 묶는 중'));
+      }, { doneText: (zb) => `저장했습니다 · ${U.fmtBytes(zb.size)}` });
       U.download(blob, 'images.zip', 'application/zip');
-      m.close();
-      U.toast(`${docs.length}장을 ZIP으로 저장했습니다 · ${U.fmtBytes(total)}`, 'ok');
     }));
 
     if (el.size.value !== 'orig') el.sizeVal.value = el.size.value === 'width' ? (save.width || Math.round(src.width / 2)) : save.pct;
