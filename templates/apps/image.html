@@ -1,4 +1,210 @@
 {% extends "app_base.html" %}
+{% from "_macros.html" import dropzone %}
+
 {% block app %}
-<div class="panel empty">준비 중입니다.</div>
+<!-- 시작: 이미지 열기 -->
+<section class="img-start" id="img-start">
+  {{ dropzone('img-drop', accept='image/*', multiple=true, title='이미지를 끌어다 놓거나 클릭해서 선택하세요', hint='여러 장 가능 · Ctrl+V로 붙여넣기 · JPG, PNG, WebP, GIF, BMP, ICO, SVG') }}
+  <div class="img-blank">
+    <span class="muted small">또는</span>
+    <input class="input" type="number" id="blank-w" value="1200" min="16" max="8000" aria-label="빈 캔버스 너비">
+    <span class="faint">×</span>
+    <input class="input" type="number" id="blank-h" value="800" min="16" max="8000" aria-label="빈 캔버스 높이">
+    <button type="button" class="btn btn-sm" id="blank-make"><span data-icon="plus"></span>빈 캔버스로 시작</button>
+  </div>
+</section>
+
+<!-- 편집기 -->
+<section class="img-editor" id="img-editor" hidden>
+  <div class="toolbar">
+    <div class="toolbar-row">
+      <div class="tabs" id="img-tools">
+        <button type="button" class="tab" data-tool="select" title="선택 · 이동 (V)"><span data-icon="pointer"></span>선택</button>
+        <button type="button" class="tab" data-tool="crop" title="자르기 · 회전 · 반전 (C)"><span data-icon="crop"></span>자르기</button>
+        <button type="button" class="tab" data-tool="text" title="텍스트 (T)"><span data-icon="type"></span>텍스트</button>
+        <button type="button" class="tab" data-tool="pen" title="펜 (P)"><span data-icon="pen"></span>펜</button>
+        <button type="button" class="tab" data-tool="shape" title="도형 (U)"><span data-icon="shapes"></span>도형</button>
+        <button type="button" class="tab" data-tool="merge" title="여러 이미지 합치기 (M)"><span data-icon="images"></span>합치기</button>
+      </div>
+      <span class="tb-sep"></span>
+      <div class="tb-group">
+        <button type="button" class="ibtn" id="img-undo" title="실행 취소 (Ctrl+Z)" aria-label="실행 취소"><span data-icon="undo"></span></button>
+        <button type="button" class="ibtn" id="img-redo" title="다시 실행 (Ctrl+Shift+Z)" aria-label="다시 실행"><span data-icon="redo"></span></button>
+      </div>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-sm" id="img-add"><span data-icon="plus"></span>이미지 추가</button>
+      <button type="button" class="btn btn-sm btn-primary" id="img-save" title="저장 (Ctrl+S)"><span data-icon="download"></span>저장</button>
+    </div>
+
+    <div class="toolbar-row img-opts">
+      <!-- 선택 · 텍스트 · 펜 · 도형 옵션 -->
+      <div class="opt-panel" id="opt-style">
+        <span class="tb-label opt-hint" data-opt="hint">개체를 클릭하면 선택됩니다 · 드래그로 이동 · 모서리로 크기 조절 · Delete로 삭제</span>
+        <div class="seg" id="shape-kind" data-opt="shape">
+          <button type="button" data-v="rect" title="사각형" aria-label="사각형"><span data-icon="square"></span></button>
+          <button type="button" data-v="ellipse" title="원" aria-label="원"><span data-icon="circle"></span></button>
+          <button type="button" data-v="arrow" title="화살표" aria-label="화살표"><span data-icon="move-up-right"></span></button>
+          <button type="button" data-v="line" title="직선" aria-label="직선"><span data-icon="line"></span></button>
+        </div>
+        <label class="tb-group" data-opt="font"><span class="tb-label">글꼴</span>
+          <select class="select" id="st-font">
+            <option value="sans">고딕</option>
+            <option value="serif">명조</option>
+            <option value="mono">고정폭</option>
+          </select>
+        </label>
+        <label class="tb-group" data-opt="size"><span class="tb-label">크기</span>
+          <input class="input w-xs" type="number" id="st-size" min="6" max="2000" value="48">
+        </label>
+        <div class="tb-group" data-opt="color"><span class="tb-label">색</span>
+          <div class="swatches" id="st-swatches">
+            <button type="button" data-c="#18181b" title="검정"></button>
+            <button type="button" data-c="#ffffff" title="흰색"></button>
+            <button type="button" data-c="#e5484d" title="빨강"></button>
+            <button type="button" data-c="#f59e0b" title="주황"></button>
+            <button type="button" data-c="#facc15" title="노랑"></button>
+            <button type="button" data-c="#22a06b" title="초록"></button>
+            <button type="button" data-c="#2f6bff" title="파랑"></button>
+            <button type="button" data-c="#8e4ec6" title="보라"></button>
+          </div>
+          <input class="input color-in" type="color" id="st-color" value="#e5484d" aria-label="색 직접 고르기">
+        </div>
+        <label class="tb-group" data-opt="width"><span class="tb-label">굵기</span>
+          <input type="range" class="w-range" id="st-width" min="1" max="200" value="6">
+          <span class="tb-val" id="st-width-val">6</span>
+        </label>
+        <label class="check small" data-opt="hl"><input type="checkbox" id="st-hl"> 형광펜</label>
+        <button type="button" class="ibtn bold-btn" id="st-bold" data-opt="bold" title="굵게" aria-pressed="true">B</button>
+        <label class="tb-group" data-opt="bg"><span class="tb-label">배경</span>
+          <select class="select" id="st-bg">
+            <option value="none">없음</option>
+            <option value="white">흰 상자</option>
+            <option value="black">검은 상자</option>
+            <option value="dim">반투명 상자</option>
+          </select>
+        </label>
+        <div class="seg" id="st-align" data-opt="align">
+          <button type="button" data-v="left" title="왼쪽 정렬" aria-label="왼쪽 정렬"><span data-icon="align-left"></span></button>
+          <button type="button" data-v="center" title="가운데 정렬" aria-label="가운데 정렬"><span data-icon="align-center"></span></button>
+          <button type="button" data-v="right" title="오른쪽 정렬" aria-label="오른쪽 정렬"><span data-icon="align-right"></span></button>
+        </div>
+        <label class="check small" data-opt="fill"><input type="checkbox" id="st-fill"> 채우기</label>
+        <span class="spacer"></span>
+        <div class="tb-group" data-opt="actions">
+          <button type="button" class="btn btn-sm btn-ghost" id="obj-dup"><span data-icon="copy"></span>복제</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="obj-front"><span data-icon="arrow-up"></span>맨 앞으로</button>
+          <button type="button" class="btn btn-sm btn-ghost btn-danger" id="obj-del"><span data-icon="trash"></span>삭제</button>
+        </div>
+      </div>
+
+      <!-- 자르기 -->
+      <div class="opt-panel" id="opt-crop" hidden>
+        <label class="tb-group"><span class="tb-label">비율</span>
+          <select class="select" id="crop-ratio">
+            <option value="0">자유</option>
+            <option value="orig">원본 비율</option>
+            <option value="1">1:1</option>
+            <option value="4/3">4:3</option>
+            <option value="3/4">3:4</option>
+            <option value="16/9">16:9</option>
+            <option value="9/16">9:16</option>
+            <option value="3/2">3:2</option>
+            <option value="2/3">2:3</option>
+          </select>
+        </label>
+        <div class="tb-group crop-nums">
+          <label><span class="tb-label">X</span><input class="input w-xs" type="number" id="crop-x" min="0"></label>
+          <label><span class="tb-label">Y</span><input class="input w-xs" type="number" id="crop-y" min="0"></label>
+          <label><span class="tb-label">W</span><input class="input w-xs" type="number" id="crop-w" min="1"></label>
+          <label><span class="tb-label">H</span><input class="input w-xs" type="number" id="crop-h" min="1"></label>
+        </div>
+        <span class="tb-sep"></span>
+        <div class="tb-group">
+          <button type="button" class="ibtn" id="rot-left" title="왼쪽으로 90° 회전" aria-label="왼쪽으로 회전"><span data-icon="rotate-ccw"></span></button>
+          <button type="button" class="ibtn" id="rot-right" title="오른쪽으로 90° 회전" aria-label="오른쪽으로 회전"><span data-icon="rotate-cw"></span></button>
+          <button type="button" class="ibtn" id="flip-h" title="좌우 반전" aria-label="좌우 반전"><span data-icon="flip-h"></span></button>
+          <button type="button" class="ibtn" id="flip-v" title="상하 반전" aria-label="상하 반전"><span data-icon="flip-v"></span></button>
+        </div>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-sm btn-ghost" id="crop-reset">초기화</button>
+        <button type="button" class="btn btn-sm btn-primary" id="crop-apply"><span data-icon="crop"></span>자르기 적용</button>
+      </div>
+
+      <!-- 합치기 -->
+      <div class="opt-panel" id="opt-merge" hidden>
+        <div class="seg" id="merge-dir">
+          <button type="button" data-v="h" class="active" title="가로로 잇기"><span data-icon="columns"></span>가로</button>
+          <button type="button" data-v="v" title="세로로 잇기"><span data-icon="rows"></span>세로</button>
+          <button type="button" data-v="grid" title="격자"><span data-icon="grid"></span>격자</button>
+        </div>
+        <label class="tb-group" id="merge-cols-wrap" hidden><span class="tb-label">열</span>
+          <input class="input w-xxs" type="number" id="merge-cols" min="1" max="20" value="2">
+        </label>
+        <label class="tb-group"><span class="tb-label">크기</span>
+          <select class="select" id="merge-size">
+            <option value="max">큰 쪽에 맞춤</option>
+            <option value="min">작은 쪽에 맞춤</option>
+            <option value="orig">원본 크기</option>
+          </select>
+        </label>
+        <label class="tb-group"><span class="tb-label">정렬</span>
+          <select class="select" id="merge-align">
+            <option value="0">위</option>
+            <option value="0.5" selected>가운데</option>
+            <option value="1">아래</option>
+          </select>
+        </label>
+        <label class="tb-group"><span class="tb-label">간격</span>
+          <input class="input w-xxs" type="number" id="merge-gap" min="0" max="2000" value="0">
+        </label>
+        <label class="tb-group"><span class="tb-label">여백</span>
+          <input class="input w-xxs" type="number" id="merge-pad" min="0" max="2000" value="0">
+        </label>
+        <label class="tb-group"><span class="tb-label">배경</span>
+          <select class="select" id="merge-bg">
+            <option value="transparent">투명</option>
+            <option value="#ffffff" selected>흰색</option>
+            <option value="#000000">검정</option>
+            <option value="custom">직접 선택</option>
+          </select>
+          <input class="input color-in" type="color" id="merge-color" value="#f1f1f3" hidden aria-label="배경색">
+        </label>
+        <span class="spacer"></span>
+        <span class="small muted" id="merge-meta"></span>
+        <button type="button" class="btn btn-sm btn-primary" id="merge-apply"><span data-icon="images"></span>합치기 적용</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 불러온 이미지 목록 -->
+  <div class="img-tray" id="img-tray" aria-label="불러온 이미지"></div>
+
+  <!-- 캔버스 -->
+  <div class="img-wrap" id="img-wrap">
+    <div class="img-stage" id="img-stage">
+      <canvas class="img-layer" id="img-layer"></canvas>
+      <textarea class="img-text" id="img-text" spellcheck="false" autocomplete="off" hidden aria-label="텍스트 입력"></textarea>
+    </div>
+    <div class="merge-box" id="merge-box" hidden>
+      <canvas id="merge-preview"></canvas>
+      <div class="merge-empty" id="merge-empty" hidden>
+        <span data-icon="images"></span>
+        <p>합칠 이미지를 2장 이상 고르세요.</p>
+        <p class="small faint">위의 <strong>이미지 추가</strong>로 더 넣고, 아래 목록에서 체크 · 드래그로 고르고 순서를 바꿉니다.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="img-status">
+    <span id="img-info"></span>
+    <span class="spacer"></span>
+    <span class="faint img-keys">V 선택 · C 자르기 · T 텍스트 · P 펜 · U 도형 · M 합치기 · Ctrl+Z 실행 취소</span>
+    <div class="img-zoom" id="img-zoom">
+      <button type="button" class="ibtn" id="zoom-out" title="축소" aria-label="축소"><span data-icon="zoom-out"></span></button>
+      <button type="button" class="zoom-label" id="zoom-label" title="100%로 보기 (Ctrl+휠로 확대 · 축소)">100%</button>
+      <button type="button" class="ibtn" id="zoom-in" title="확대" aria-label="확대"><span data-icon="zoom-in"></span></button>
+      <button type="button" class="ibtn" id="zoom-fit" title="화면에 맞춤" aria-label="화면에 맞춤"><span data-icon="maximize"></span></button>
+    </div>
+  </div>
+</section>
 {% endblock %}
