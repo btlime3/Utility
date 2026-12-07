@@ -1,4 +1,132 @@
 {% extends "app_base.html" %}
+{% from "_macros.html" import dropzone %}
 {% block app %}
-<div class="panel empty">준비 중입니다.</div>
+<div class="toolbar pw-toolbar" id="pw-toolbar">
+  <div class="toolbar-row">
+    <div class="tabs" id="pw-tabs" aria-label="작업 선택">
+      <button class="tab" data-tab="merge"><span data-icon="layers"></span>병합</button>
+      <button class="tab" data-tab="split"><span data-icon="scissors"></span>분할</button>
+      <button class="tab" data-tab="extract"><span data-icon="file-out"></span>페이지 추출</button>
+      <button class="tab" data-tab="images"><span data-icon="images"></span>이미지로 저장</button>
+    </div>
+    <span class="spacer"></span>
+    <div class="tb-group pw-page-tools" aria-label="페이지 편집">
+      <button type="button" class="ibtn" id="pw-rot-l" title="왼쪽으로 회전 (선택이 없으면 전체)" aria-label="왼쪽으로 회전"><span data-icon="rotate-ccw"></span></button>
+      <button type="button" class="ibtn" id="pw-rot-r" title="오른쪽으로 회전 (선택이 없으면 전체)" aria-label="오른쪽으로 회전"><span data-icon="rotate-cw"></span></button>
+      <button type="button" class="ibtn" id="pw-move-l" title="선택한 페이지를 앞으로" aria-label="앞으로 이동"><span data-icon="chevron-left"></span></button>
+      <button type="button" class="ibtn" id="pw-move-r" title="선택한 페이지를 뒤로" aria-label="뒤로 이동"><span data-icon="chevron-right"></span></button>
+      <button type="button" class="ibtn" id="pw-del" title="선택한 페이지 삭제 (Delete)" aria-label="삭제"><span data-icon="trash"></span></button>
+      <span class="tb-sep"></span>
+      <button type="button" class="ibtn" id="pw-undo" title="실행 취소 (Ctrl+Z)" aria-label="실행 취소"><span data-icon="undo"></span></button>
+      <button type="button" class="ibtn" id="pw-redo" title="다시 실행 (Ctrl+Shift+Z)" aria-label="다시 실행"><span data-icon="redo"></span></button>
+    </div>
+    <span class="tb-sep"></span>
+    <button type="button" class="btn btn-sm" id="pw-add"><span data-icon="file-plus"></span>파일 추가</button>
+  </div>
+
+  <!-- 병합 -->
+  <div class="toolbar-row" data-panel="merge">
+    <label class="tb-label" for="pw-merge-name">파일 이름</label>
+    <input class="input pw-name" id="pw-merge-name" placeholder="merged.pdf" spellcheck="false" autocomplete="off">
+    <span class="tb-group" id="pw-imgsize-wrap" hidden>
+      <label class="tb-label" for="pw-imgsize">이미지 페이지</label>
+      <select class="select" id="pw-imgsize">
+        <option value="fit">원본 크기</option>
+        <option value="a4">A4에 맞춤</option>
+        <option value="a4auto">A4 가로·세로 자동</option>
+      </select>
+    </span>
+    <span class="spacer"></span>
+    <span class="pw-status" id="pw-merge-status"></span>
+    <button type="button" class="btn btn-primary" id="pw-merge-run"><span data-icon="download"></span><span class="lbl">병합해서 저장</span></button>
+  </div>
+
+  <!-- 분할 -->
+  <div class="toolbar-row" data-panel="split" hidden>
+    <label class="tb-label" for="pw-split-ranges">범위</label>
+    <input class="input pw-ranges" id="pw-split-ranges" placeholder="예: 1-3, 4-8, 9-" spellcheck="false" autocomplete="off">
+    <span class="tb-sep"></span>
+    <span class="tb-group">
+      <input class="input pw-n" type="number" id="pw-split-n" min="1" value="2" aria-label="몇 쪽씩">
+      <span class="tb-label">쪽씩</span>
+      <button type="button" class="btn btn-sm" id="pw-split-n-apply">적용</button>
+      <button type="button" class="btn btn-sm" id="pw-split-each">한 쪽씩</button>
+      <button type="button" class="btn btn-sm" id="pw-split-file">원본 파일별</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="pw-split-reset">초기화</button>
+    </span>
+    <span class="spacer"></span>
+    <label class="check small"><input type="checkbox" id="pw-split-separate">개별 파일로 받기</label>
+    <span class="pw-status" id="pw-split-status"></span>
+    <button type="button" class="btn btn-primary" id="pw-split-run"><span data-icon="scissors"></span>분할해서 저장</button>
+  </div>
+
+  <!-- 페이지 추출 -->
+  <div class="toolbar-row" data-panel="extract" hidden>
+    <label class="tb-label" for="pw-ext-range">페이지</label>
+    <input class="input pw-ranges" id="pw-ext-range" placeholder="예: 1-3, 7 (또는 페이지 클릭)" spellcheck="false" autocomplete="off">
+    <label class="check small"><input type="checkbox" id="pw-ext-separate">각 페이지를 별도 파일로 (ZIP)</label>
+    <span class="spacer"></span>
+    <span class="pw-status" id="pw-ext-status"></span>
+    <button type="button" class="btn btn-primary" id="pw-ext-run" disabled><span data-icon="file-out"></span><span class="lbl">선택한 페이지 추출</span></button>
+  </div>
+
+  <!-- PDF → 이미지 -->
+  <div class="toolbar-row" data-panel="images" hidden>
+    <label class="tb-label" for="pw-img-fmt">형식</label>
+    <select class="select" id="pw-img-fmt">
+      <option value="image/png">PNG</option>
+      <option value="image/jpeg">JPG</option>
+      <option value="image/webp">WebP</option>
+    </select>
+    <label class="tb-label" for="pw-img-dpi">해상도</label>
+    <select class="select" id="pw-img-dpi">
+      <option value="72">72 DPI (화면)</option>
+      <option value="150" selected>150 DPI</option>
+      <option value="200">200 DPI</option>
+      <option value="300">300 DPI (인쇄)</option>
+    </select>
+    <span class="tb-group" id="pw-img-q-wrap" hidden>
+      <label class="tb-label" for="pw-img-q">품질 <b id="pw-img-qv">90</b></label>
+      <input type="range" id="pw-img-q" class="pw-range" min="40" max="100" value="90">
+    </span>
+    <span class="spacer"></span>
+    <span class="pw-status" id="pw-img-status"></span>
+    <button type="button" class="btn btn-primary" id="pw-img-run"><span data-icon="images"></span>이미지로 저장</button>
+  </div>
+</div>
+
+{{ dropzone('pw-drop', accept='.pdf,application/pdf,image/*', multiple=true, title='PDF나 이미지를 끌어다 놓거나 클릭해서 선택', hint='여러 파일을 한 번에 올릴 수 있고, 나중에 더 추가할 수도 있습니다. 이미지는 PDF 페이지로 들어갑니다.') }}
+
+<section class="pw-work" id="pw-work" hidden>
+  <div class="pw-files">
+    <div class="pw-chips" id="pw-chips"></div>
+    <label class="pw-sort" title="파일 순서">
+      <span data-icon="sort"></span>
+      <select class="select" id="pw-sort" aria-label="파일 정렬">
+        <option value="arrival">들어온 순서</option>
+        <option value="name">이름순</option>
+        <option value="name-desc">이름 역순</option>
+        <option value="custom" disabled>직접 정렬</option>
+      </select>
+    </label>
+  </div>
+  <div class="pw-selbar">
+    <span id="pw-selinfo"></span>
+    <button type="button" class="btn btn-sm btn-ghost" id="pw-sel-all"><span data-icon="check-square"></span>전체 선택</button>
+    <button type="button" class="btn btn-sm btn-ghost" id="pw-sel-none">선택 해제</button>
+    <span class="hint pw-tip">Shift·Ctrl 클릭이나 빈 곳을 드래그해 여러 쪽 선택 · 끌어서 순서 변경 · 더블클릭으로 크게 보기</span>
+    <label class="pw-size" title="미리보기 크기">
+      <span data-icon="zoom-out"></span>
+      <input type="range" id="pw-size" min="100" max="260" step="10" value="150" aria-label="미리보기 크기">
+      <span data-icon="zoom-in"></span>
+    </label>
+  </div>
+  <div class="pw-stage" id="pw-stage">
+    <div class="pw-grid" id="pw-grid"></div>
+    <div class="pw-marquee" id="pw-marquee" hidden></div>
+    <div class="pw-insert" id="pw-insert" hidden></div>
+  </div>
+</section>
+
+<div class="pw-drop-overlay" id="pw-overlay" hidden><div><span data-icon="file-plus"></span> 놓으면 추가됩니다</div></div>
 {% endblock %}
