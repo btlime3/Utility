@@ -1,4 +1,256 @@
 {% extends "app_base.html" %}
+{% from "_macros.html" import dropzone %}
+{% block app_head %}
+<style>
+  .toolbar input[type="range"] { width: 150px; }
+  .toolbar .input.num { width: 84px; text-align: right; }
+  .tb-value { font-size: 13px; font-weight: 600; min-width: 34px; font-variant-numeric: tabular-nums; }
+  .out-list { display: flex; flex-direction: column; gap: 6px; }
+  .out-list .output-line .k { width: 84px; }
+  .out-list .output-line .len { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+  .out-list .output-line.match { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, var(--surface)); }
+  .out-list .output-line .v { font-size: 14px; }
+  .more > summary { cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--text-2); padding: 4px 0; user-select: none; }
+  .more > summary:hover { color: var(--text); }
+  .more[open] > summary { margin-bottom: 10px; }
+  .b64-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+  .b64-status { min-height: 20px; font-size: 13px; }
+  .b64-status.err { color: var(--danger); }
+  .b64-preview { max-width: 100%; max-height: 260px; border-radius: 8px; border: 1px solid var(--border); align-self: flex-start; }
+  .b64-textarea { min-height: 240px; }
+  .rd-opts { display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: flex-end; }
+  .rd-opts .field { width: 130px; }
+  .rd-checks { display: flex; flex-wrap: wrap; gap: 8px 16px; padding-bottom: 8px; }
+  .rd-nums { display: flex; flex-wrap: wrap; gap: 8px; }
+  .rd-nums button {
+    min-width: 56px; height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--surface-2); font: 600 18px/1 var(--font); font-variant-numeric: tabular-nums; color: var(--text); cursor: pointer;
+    animation: pop .3s ease backwards; animation-delay: calc(var(--i, 0) * 25ms);
+  }
+  .rd-nums button:hover { border-color: var(--border-strong); background: var(--surface); }
+  .rd-nums.single button { font-size: 40px; height: 84px; padding: 0 28px; border-radius: 16px; color: var(--accent); }
+  @keyframes pop { from { opacity: 0; transform: scale(.85); } }
+  .os-cmd {
+    display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: var(--radius-sm);
+    background: #18181b; color: #e4e4e7; font-family: var(--mono); font-size: 14px;
+  }
+  .os-cmd .prompt { color: #71717a; user-select: none; }
+  .os-cmd code { flex: 1; color: #fafafa; }
+  .os-cmd .ibtn { color: #a1a1aa; }
+  .os-cmd .ibtn:hover { background: #27272a; color: #fff; }
+  .os-presets { display: flex; gap: 4px; }
+  .os-presets button { min-width: 38px; }
+  .os-presets button.active { background: var(--accent-soft); color: var(--accent); }
+</style>
+{% endblock %}
+
 {% block app %}
-<div class="panel empty">준비 중입니다.</div>
+<div class="toolbar">
+  <div class="toolbar-row">
+    <div class="tabs" id="text-tabs">
+      <button class="tab" data-tab="hash"><span data-icon="hash"></span>해시</button>
+      <button class="tab" data-tab="base64"><span data-icon="binary"></span>Base64</button>
+      <button class="tab" data-tab="random"><span data-icon="dice"></span>난수</button>
+      <button class="tab" data-tab="openssl"><span data-icon="terminal"></span>OpenSSL rand</button>
+    </div>
+  </div>
+
+  <!-- 해시 옵션 -->
+  <div class="toolbar-row" data-panel="hash">
+    <div class="seg" id="hs-src">
+      <button type="button" class="active" data-src="text">텍스트</button>
+      <button type="button" data-src="file">파일</button>
+    </div>
+    <span class="tb-sep"></span>
+    <div class="tb-group">
+      <label class="tb-label" for="hs-enc">출력</label>
+      <select class="select" id="hs-enc">
+        <option value="hex">HEX</option>
+        <option value="HEX">HEX 대문자</option>
+        <option value="b64">Base64</option>
+        <option value="b64url">Base64 URL</option>
+      </select>
+    </div>
+    <span class="tb-sep"></span>
+    <div class="tb-group">
+      <label class="tb-label" for="hs-len">길이</label>
+      <input type="range" id="hs-len" min="4" max="128" step="1" value="128">
+      <span class="tb-value" id="hs-len-label">전체</span>
+    </div>
+  </div>
+
+  <!-- Base64 옵션 -->
+  <div class="toolbar-row" data-panel="base64">
+    <div class="seg" id="b64-mode">
+      <button type="button" class="active" data-mode="text">텍스트</button>
+      <button type="button" data-mode="file">파일 · 이미지</button>
+    </div>
+    <span class="tb-sep" data-b64-text></span>
+    <label class="check" data-b64-text><input type="checkbox" id="t-urlsafe"> URL-safe</label>
+    <label class="check" data-b64-text><input type="checkbox" id="t-wrap"> 76자마다 줄바꿈</label>
+  </div>
+
+  <!-- 난수 옵션 -->
+  <div class="toolbar-row" data-panel="random">
+    <div class="seg" id="rd-kind">
+      <button type="button" class="active" data-kind="number">숫자</button>
+      <button type="button" data-kind="string">문자열 · 비밀번호</button>
+      <button type="button" data-kind="uuid">UUID</button>
+    </div>
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-primary btn-sm" id="rd-gen"><span data-icon="refresh"></span>다시 생성</button>
+  </div>
+
+  <!-- OpenSSL 옵션 -->
+  <div class="toolbar-row" data-panel="openssl">
+    <div class="seg" id="os-fmt">
+      <button type="button" class="active" data-fmt="hex">-hex</button>
+      <button type="button" data-fmt="base64">-base64</button>
+    </div>
+    <span class="tb-sep"></span>
+    <div class="tb-group">
+      <label class="tb-label" for="os-bytes">바이트</label>
+      <input class="input num" id="os-bytes" type="number" min="1" max="1024" value="32">
+      <div class="os-presets">
+        {% for n in [16, 24, 32, 48, 64] %}<button type="button" class="btn btn-sm btn-ghost" data-bytes="{{ n }}">{{ n }}</button>{% endfor %}
+      </div>
+    </div>
+    <span class="tb-sep"></span>
+    <div class="tb-group">
+      <label class="tb-label" for="os-count">개수</label>
+      <input class="input num" id="os-count" type="number" min="1" max="50" value="1">
+    </div>
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-primary btn-sm" id="os-gen"><span data-icon="refresh"></span>다시 생성</button>
+  </div>
+</div>
+
+<!-- ================= 해시 ================= -->
+<section class="panel stack" data-panel="hash">
+  <div id="hs-text-wrap">
+    <textarea class="textarea mono" id="hs-text" placeholder="해시를 만들 텍스트를 입력하세요" spellcheck="false" aria-label="입력 텍스트"></textarea>
+  </div>
+  <div class="stack" id="hs-file-wrap" hidden>
+    {{ dropzone('hs-drop', title='해시를 계산할 파일을 끌어다 놓거나 클릭해서 선택') }}
+    <div class="cluster small" id="hs-file-info" hidden></div>
+  </div>
+  <div class="out-list" id="hs-out"></div>
+  <details class="more">
+    <summary>HMAC 키 · 해시 비교</summary>
+    <div class="grid-2">
+      <div class="field">
+        <label for="hs-key">HMAC 키</label>
+        <input class="input mono" id="hs-key" placeholder="입력하면 HMAC으로 계산합니다" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="hs-compare">해시 비교</label>
+        <input class="input mono" id="hs-compare" placeholder="기대하는 해시값을 붙여넣으세요" autocomplete="off" spellcheck="false">
+        <span class="small" id="hs-compare-result"></span>
+      </div>
+    </div>
+  </details>
+</section>
+
+<!-- ================= Base64 ================= -->
+<div data-panel="base64">
+<div class="grid-2" id="b64-text">
+  <section class="panel stack">
+    <div class="b64-head">
+      <h3>원문 <span class="faint small">UTF-8</span></h3>
+      <div class="cluster">
+        <button type="button" class="btn btn-sm btn-ghost" id="t-clear"><span data-icon="trash"></span>지우기</button>
+        <button type="button" class="btn btn-sm" data-copy="#t-plain"><span data-icon="copy"></span>복사</button>
+      </div>
+    </div>
+    <textarea class="textarea mono b64-textarea" id="t-plain" placeholder="입력하면 오른쪽에 Base64로 인코딩됩니다" spellcheck="false" aria-label="원문"></textarea>
+    <div class="b64-status faint" id="t-plain-status"></div>
+  </section>
+  <section class="panel stack">
+    <div class="b64-head">
+      <h3>Base64</h3>
+      <button type="button" class="btn btn-sm" data-copy="#t-b64"><span data-icon="copy"></span>복사</button>
+    </div>
+    <textarea class="textarea mono b64-textarea" id="t-b64" placeholder="Base64를 붙여넣으면 왼쪽에 디코딩됩니다" spellcheck="false" aria-label="Base64"></textarea>
+    <div class="b64-status" id="t-b64-status"></div>
+  </section>
+</div>
+<div class="grid-2" id="b64-file" hidden>
+  <section class="panel stack">
+    <h3>파일 → Base64</h3>
+    {{ dropzone('f-drop', title='파일을 끌어다 놓거나 클릭해서 선택', hint='이미지는 Ctrl+V 로 붙여넣기도 됩니다') }}
+    <div class="stack" id="f-enc-result" hidden>
+      <div class="cluster small"><strong id="f-name"></strong><span class="faint" id="f-meta"></span></div>
+      <img class="b64-preview" id="f-preview" alt="미리보기" hidden>
+      <label class="check"><input type="checkbox" id="f-dataurl" checked> Data URL 형식 (<code>data:…;base64,</code>)</label>
+      <textarea class="textarea mono" id="f-out" readonly spellcheck="false" aria-label="Base64 결과"></textarea>
+      <div class="cluster">
+        <button type="button" class="btn btn-primary" id="f-copy"><span data-icon="copy"></span>복사</button>
+        <button type="button" class="btn" id="f-save"><span data-icon="download"></span>.txt로 저장</button>
+        <span class="hint" id="f-len"></span>
+      </div>
+    </div>
+  </section>
+  <section class="panel stack">
+    <h3>Base64 → 파일</h3>
+    <textarea class="textarea mono" id="d-in" placeholder="Base64 문자열이나 Data URL(data:image/png;base64,...)을 붙여넣으세요" spellcheck="false" aria-label="Base64 입력"></textarea>
+    <div class="b64-status" id="d-status"></div>
+    <img class="b64-preview" id="d-preview" alt="미리보기" hidden>
+    <div class="field-row">
+      <input class="input" id="d-name" placeholder="파일 이름" value="decoded.bin" aria-label="파일 이름">
+      <button type="button" class="btn btn-primary" id="d-save" disabled><span data-icon="download"></span>파일로 저장</button>
+    </div>
+  </section>
+</div>
+</div>
+
+<!-- ================= 난수 ================= -->
+<section class="panel stack" data-panel="random">
+  <div class="rd-opts" data-kind-pane="number">
+    <div class="field"><label for="rn-min">최소</label><input class="input" id="rn-min" type="number" value="1"></div>
+    <div class="field"><label for="rn-max">최대</label><input class="input" id="rn-max" type="number" value="100"></div>
+    <div class="field"><label for="rn-count">개수</label><input class="input" id="rn-count" type="number" min="1" max="1000" value="1"></div>
+    <div class="rd-checks">
+      <label class="check"><input type="checkbox" id="rn-unique" checked> 중복 없이</label>
+      <label class="check"><input type="checkbox" id="rn-sort"> 오름차순 정렬</label>
+    </div>
+  </div>
+  <div class="rd-opts" data-kind-pane="string" hidden>
+    <div class="field"><label for="rs-len">길이</label><input class="input" id="rs-len" type="number" min="1" max="256" value="16"></div>
+    <div class="field"><label for="rs-count">개수</label><input class="input" id="rs-count" type="number" min="1" max="100" value="5"></div>
+    <div class="rd-checks">
+      <label class="check"><input type="checkbox" id="rs-upper" checked> 대문자</label>
+      <label class="check"><input type="checkbox" id="rs-lower" checked> 소문자</label>
+      <label class="check"><input type="checkbox" id="rs-digit" checked> 숫자</label>
+      <label class="check"><input type="checkbox" id="rs-symbol"> 기호</label>
+      <label class="check"><input type="checkbox" id="rs-noamb"> 헷갈리는 문자 제외 (0 O 1 l I)</label>
+      <label class="check"><input type="checkbox" id="rs-each" checked> 종류마다 최소 1자</label>
+    </div>
+  </div>
+  <div class="rd-opts" data-kind-pane="uuid" hidden>
+    <div class="field"><label for="ru-count">개수</label><input class="input" id="ru-count" type="number" min="1" max="100" value="5"></div>
+    <div class="rd-checks">
+      <label class="check"><input type="checkbox" id="ru-upper"> 대문자</label>
+      <label class="check"><input type="checkbox" id="ru-nohyphen"> 하이픈 없이</label>
+    </div>
+  </div>
+  <hr class="divider">
+  <div id="rd-out"></div>
+  <div class="cluster">
+    <button type="button" class="btn btn-sm" id="rd-copy-all"><span data-icon="copy"></span>모두 복사</button>
+    <span class="hint" id="rd-info"></span>
+  </div>
+</section>
+
+<!-- ================= OpenSSL rand ================= -->
+<section class="panel stack" data-panel="openssl">
+  <div class="os-cmd">
+    <span class="prompt">$</span><code id="os-cmd">openssl rand -hex 32</code>
+    <button type="button" class="ibtn" id="os-copy-cmd" aria-label="명령어 복사"><span data-icon="copy"></span></button>
+  </div>
+  <div class="out-list" id="os-out"></div>
+  <div class="cluster">
+    <button type="button" class="btn btn-sm" id="os-copy-all" hidden><span data-icon="copy"></span>모두 복사</button>
+    <span class="hint" id="os-info"></span>
+  </div>
+</section>
 {% endblock %}
