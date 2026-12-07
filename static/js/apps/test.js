@@ -369,9 +369,27 @@
      인터넷 속도
      ========================================================== */
   const MB = 1024 * 1024;
-  // 측정 1회 상한 (빠른 회선도 8초 안에 충분히 재도록). 서버 상한: 요청당 다운로드 50MB · 업로드 32MB
-  const DOWN = { time: 8000, req: 5, bytes: 200 * MB, per: 50 * MB, probe: 2 * MB };
-  const UP = { time: 8000, req: 5, bytes: 100 * MB, per: 30 * MB, probe: 1 * MB };
+  /*
+   * 측정 설정. 속도가 1~2초 안정되면 일찍 끝내므로 보통은 상한보다 훨씬 적게 씁니다.
+   * - time: 한 방향 최대 시간, minTime: 첫 데이터 뒤 최소 측정 시간
+   * - bytes: 한 방향 데이터 상한, per: 요청 1회 크기 상한 (서버 상한: 다운로드 50MB · 업로드 32MB)
+   * 모바일 데이터(또는 데이터 절약 모드)로 보이면 LIGHT 로 줄여서 잽니다.
+   */
+  const PROFILES = {
+    normal: {
+      down: { time: 6000, minTime: 2500, req: 5, bytes: 100 * MB, per: 25 * MB, probe: 1 * MB },
+      up: { time: 6000, minTime: 2500, req: 5, bytes: 50 * MB, per: 16 * MB, probe: MB / 2 },
+    },
+    light: {
+      down: { time: 5000, minTime: 2000, req: 5, bytes: 30 * MB, per: 10 * MB, probe: MB / 2 },
+      up: { time: 5000, minTime: 2000, req: 5, bytes: 15 * MB, per: 5 * MB, probe: MB / 4 },
+    },
+  };
+  const isMeteredLink = () => {
+    const c = navigator.connection;
+    return !!c && (c.saveData || c.type === 'cellular' || ['slow-2g', '2g', '3g'].includes(c.effectiveType));
+  };
+  let PROFILE = PROFILES.normal;
   const PING_N = 10;
 
   const SP = { running: false, ctrl: null, xhrs: new Set(), phase: null, target: 0, shown: 0, unit: 'Mbps', series: { down: [], up: [] }, overall: 0, label: '', result: {} };
@@ -477,10 +495,12 @@
     }
     g.textAlign = 'center';
     g.textBaseline = 'top';
-    for (let s = 0; s <= 8; s += 2) g.fillText(`${s}초`, padL + (iw * s) / 8, padT + ih + 3);
+    const spanMs = Math.max(PROFILE.down.time, PROFILE.up.time);
+    const spanS = spanMs / 1000;
+    for (let s = 0; s <= spanS; s += spanS > 5 ? 2 : 1) g.fillText(`${s}초`, padL + (iw * s) / spanS, padT + ih + 3);
     const line = (pts, color) => {
       if (pts.length < 2) return;
-      const X = (t) => padL + (iw * Math.min(t, 8000)) / 8000;
+      const X = (t) => padL + (iw * Math.min(t, spanMs)) / spanMs;
       const Y = (v) => padT + ih - (ih * v) / maxV;
       g.beginPath();
       pts.forEach(([t, v], i) => (i ? g.lineTo(X(t), Y(v)) : g.moveTo(X(t), Y(v))));
@@ -584,7 +604,7 @@
 
   /* ---------- 다운로드 · 업로드 공통 진행 ---------- */
   async function runTransfer(kind, signal) {
-    const cfg = kind === 'down' ? DOWN : UP;
+    const cfg = PROFILE[kind];
     const meter = makeMeter();
     const phaseCtrl = new AbortController();
     const stopPhase = () => phaseCtrl.abort();
@@ -595,10 +615,21 @@
     setGauge(0, 'Mbps');
     setPhase(kind, 0, kind === 'down' ? '다운로드 속도를 재는 중…' : '업로드 속도를 재는 중…');
 
+    const recent = []; // 최근 1초 속도들 (안정됐는지 판단용)
     const ticker = setInterval(() => {
       const now = performance.now();
       const v = meter.sample(now);
       if (meter.total && firstByte == null) firstByte = now;
+      // 속도가 충분히 안정되면 일찍 끝냄 (빠르게 + 데이터 절약)
+      if (firstByte != null) {
+        recent.push(v);
+        if (recent.length > 8) recent.shift();
+        if (now - firstByte >= cfg.minTime && recent.length >= 8) {
+          const mean = recent.reduce((a, b) => a + b, 0) / recent.length;
+          const spread = mean > 0 ? Math.max(...recent.map((x) => Math.abs(x - mean))) / mean : 1;
+          if (spread < 0.06) stopPhase();
+        }
+      }
       setGauge(v);
       SP.series[kind].push([now - t0, v]);
       drawChart();
@@ -647,6 +678,7 @@
     setGauge(result);
     showResult(kind, fmtMbps(result));
     SP.reqCount = (SP.reqCount || 0) + reqs;
+    SP.used = (SP.used || 0) + meter.total;
     return result;
   }
 
@@ -712,6 +744,8 @@
     SP.ctrl = new AbortController();
     SP.result = {};
     SP.reqCount = 0;
+    SP.used = 0;
+    PROFILE = isMeteredLink() ? PROFILES.light : PROFILES.normal;
     SP.series = { down: [], up: [] };
     ['down', 'up', 'ping', 'jitter'].forEach((k) => { $(`#res-${k}`).textContent = '-'; });
     drawChart();
@@ -723,7 +757,7 @@
       await runPing(signal);
       await runTransfer('down', signal);
       await runTransfer('up', signal);
-      setPhase('done', 1, '측정을 마쳤습니다');
+      setPhase('done', 1, `측정을 마쳤습니다 · 사용한 데이터 약 ${U.fmtBytes(SP.used)}${PROFILE === PROFILES.light ? ' (데이터 절약 측정)' : ''}`);
       SP.overall = 1;
       $('#sp-phase-fill').style.width = '100%';
       U.$$('.ts-res').forEach((r) => r.classList.remove('live'));

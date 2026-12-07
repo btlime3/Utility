@@ -8,3 +8,5 @@ Thumbs.db
 .env
 .env.*
 *.log
+# 서버 배포 설정 (서버 주소·인증서 경로 등 서버 정보가 들어 있으므로 올리지 않음. README 참고)
+deploy/
