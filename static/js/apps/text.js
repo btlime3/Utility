@@ -849,8 +849,11 @@
     const pw = bcPw.value;
     if (!pw) U.fail('비밀번호를 입력하세요');
     const cost = Number($('#bc-cost').value);
+    // 비용이 높으면 몇 초 걸리므로 진행 표시 (계산은 웹 워커에서 하므로 화면은 그대로 쓸 수 있음)
+    const prog = cost >= 12 ? U.progress('bcrypt 해시 만드는 중', { label: `비용 ${cost} · 2^${cost}번 반복` }) : null;
     const r = await bcCall({ op: 'hash', password: pw, cost, prefix: $('#bc-prefix').value });
-    if (!r.ok) U.fail('해시를 만들지 못했습니다');
+    if (!r.ok) { prog?.fail(); U.fail('해시를 만들지 못했습니다'); }
+    prog?.done(`${(r.ms / 1000).toFixed(1)}초 걸렸습니다`);
     const out = $('#bc-out');
     out.innerHTML = '';
     out.appendChild(outLine(r.hash, { key: '해시' }));
