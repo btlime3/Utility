@@ -369,8 +369,9 @@
      인터넷 속도
      ========================================================== */
   const MB = 1024 * 1024;
-  const DOWN = { time: 8000, req: 5, bytes: 60 * MB, per: 25 * MB, probe: 2 * MB };
-  const UP = { time: 8000, req: 5, bytes: 30 * MB, per: 15 * MB, probe: 1 * MB };
+  // 측정 1회 상한 (빠른 회선도 8초 안에 충분히 재도록). 서버 상한: 요청당 다운로드 50MB · 업로드 32MB
+  const DOWN = { time: 8000, req: 5, bytes: 200 * MB, per: 50 * MB, probe: 2 * MB };
+  const UP = { time: 8000, req: 5, bytes: 100 * MB, per: 30 * MB, probe: 1 * MB };
   const PING_N = 10;
 
   const SP = { running: false, ctrl: null, xhrs: new Set(), phase: null, target: 0, shown: 0, unit: 'Mbps', series: { down: [], up: [] }, overall: 0, label: '', result: {} };
