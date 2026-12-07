@@ -67,7 +67,7 @@ class App:
 APPS: list[App] = [
     App(
         "pdf", "PDF", "PDF 편집",
-        "PDF를 한 화면에 올려 병합·분할·페이지 추출을 하고, 이미지와 서로 변환합니다.",
+        "PDF를 한 화면에 올려 병합·분할·페이지 추출, 이미지 변환, 암호 걸기·풀기까지.",
         (
             Feature("merge", "병합"),
             Feature("split", "분할"),
@@ -75,17 +75,19 @@ APPS: list[App] = [
             Feature("merge", "회전 · 삭제 · 순서"),
             Feature("images", "PDF → 이미지"),
             Feature("merge", "이미지 → PDF"),
+            Feature("protect", "암호 걸기 · 풀기"),
         ),
         libs=("pdf-lib", "pdfjs", "jszip"), wide=True, css=True,
     ),
     App(
         "image", "이미지", "이미지 편집",
-        "자르기·합치기·텍스트·펜 그리기를 한 곳에서. 저장할 때 용량 줄이기와 형식 변환까지.",
+        "자르기·합치기·텍스트·펜·모자이크를 한 곳에서. 복사, 용량 줄이기와 형식 변환까지.",
         (
             Feature("crop", "자르기"),
             Feature("merge", "합치기"),
             Feature("text", "텍스트"),
             Feature("pen", "펜 그리기"),
+            Feature("mosaic", "모자이크"),
             Feature("save", "용량 줄이기 · 형식 변환"),
         ),
         libs=("jszip",), wide=True, css=True,

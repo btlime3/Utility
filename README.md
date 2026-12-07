@@ -7,10 +7,10 @@
 
 | 페이지 | 기능 |
 |---|---|
-| `/pdf` PDF 편집 | 한 화면에 여러 PDF를 올려 병합 · 분할 · 페이지 추출 · 회전 · 삭제 · 순서 변경, PDF → 이미지, 이미지 → PDF |
-| `/image` 이미지 편집 | 자르기 · 합치기 · 텍스트 · 펜 · 도형, 저장할 때 용량 줄이기와 형식 변환(PNG · JPG · WebP · ICO · BMP) |
+| `/pdf` PDF 편집 | 왼쪽 파일 목록 + 큰 미리보기, 여러 PDF 병합 · 분할 · 페이지 추출 · 회전 · 삭제 · 순서 변경, PDF → 이미지, 이미지 → PDF, 암호 풀기 · 걸기(AES-256) |
+| `/image` 이미지 편집 | 자르기 · 합치기 · 텍스트 · 펜 · 도형 · 모자이크(흐림 · 채우기), 클립보드 복사, 저장할 때 용량 줄이기와 형식 변환(PNG · JPG · WebP · ICO · BMP) |
 | `/calc` 계산기 | 퍼센트, 할인율 |
-| `/text` 텍스트 | 해시(MD5/SHA, HMAC, 길이 조절), Base64, 난수(숫자 · 문자열 · UUID), OpenSSL rand(`-hex` / `-base64`) |
+| `/text` 텍스트 | 글자 수, JSON 보기, Base64, 해시(MD5/SHA, HMAC, 길이 조절), bcrypt(.htpasswd), 난수(숫자 · 문자열 · UUID), OpenSSL rand(`-hex` / `-base64`), QR 코드 만들기 · 읽기 |
 
 난수와 OpenSSL 값은 페이지를 열 때마다 브라우저의 `crypto.getRandomValues` 로 새로 만들어집니다.
 서버가 값을 만들거나 내려주지 않으므로 접속할 때마다, 사람마다 다른 값이 나옵니다.
@@ -21,7 +21,8 @@
 서버(Python)는 HTML/CSS/JS 정적 파일만 내려주고, **파일 업로드나 입력값을 받는 API 자체가 없습니다** (GET 전용).
 파일이 네트워크를 타지 않으니 서버 디스크·메모리·로그 어디에도 남지 않고, 대용량 파일도 서버 부하가 없습니다.
 
-- PDF 처리: [pdf-lib](https://github.com/Hopding/pdf-lib) 1.17.1, 미리보기/이미지 변환: [pdf.js](https://github.com/mozilla/pdf.js) 3.11.174, ZIP: [JSZip](https://github.com/Stuk/jszip) 3.10.1
+- PDF 처리·암호: [@cantoo/pdf-lib](https://github.com/cantoo-scribe/pdf-lib) 2.11.1 (pdf-lib 개량판), 미리보기/이미지 변환: [pdf.js](https://github.com/mozilla/pdf.js) 3.11.174, ZIP: [JSZip](https://github.com/Stuk/jszip) 3.10.1
+- QR: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4 (만들기), [jsQR](https://github.com/cozmo/jsQR) 1.4.0 (읽기), bcrypt: [bcryptjs](https://github.com/dcodeIO/bcrypt.js) 3.0.3 (웹 워커에서 실행)
 - 위 라이브러리는 `static/vendor/` 에 들어 있어 CDN 없이 동작합니다 (라이선스: `static/vendor/licenses/`).
 - CSP 를 `script-src 'self'` 로 걸어 외부 스크립트가 끼어들 수 없게 했습니다.
 
@@ -52,7 +53,8 @@ static/
   css/apps/<id>.css  # 페이지 전용 스타일 (pdf, image)
   js/common.js       # 공통 헬퍼 (window.U): 탭, 모달, 드롭존, 다운로드, 토스트, 페이지 범위 파싱 등
   js/apps/<id>.js    # 페이지별 로직
-  vendor/            # pdf-lib, pdf.js, jszip
+  js/workers/         # 웹 워커 (bcrypt)
+  vendor/            # pdf-lib(@cantoo), pdf.js, jszip, qrcode-generator, jsQR, bcryptjs
 deploy/
   utility.service       # systemd 유닛
   nginx-utility.conf    # nginx 리버스 프록시 예시
