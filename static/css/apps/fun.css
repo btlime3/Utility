@@ -1,5 +1,5 @@
-/* 사다리 · 뽑기 */
-.fun-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
+/* 랜덤 뽑기 (사다리 · 돌림판 · 제비뽑기 · 팀 나누기) */
+.fun-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 860px) { .fun-layout { grid-template-columns: 1fr; } }
 .fun-inputs .textarea { min-height: 0; resize: vertical; }
 .fun-inputs .grid-2.tight { gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
