@@ -118,16 +118,36 @@
   </section>
   <section class="ts-speed-side">
     <div class="ts-results">
-      <div class="result ts-res" data-res="down"><span class="label"><span data-icon="arrow-down"></span>다운로드</span><span class="value"><b id="res-down">-</b><small>Mbps</small></span></div>
-      <div class="result ts-res" data-res="up"><span class="label"><span data-icon="arrow-up"></span>업로드</span><span class="value"><b id="res-up">-</b><small>Mbps</small></span></div>
-      <div class="result ts-res" data-res="ping"><span class="label">핑 (응답 속도)</span><span class="value"><b id="res-ping">-</b><small>ms</small></span></div>
-      <div class="result ts-res" data-res="jitter"><span class="label">지터 (흔들림)</span><span class="value"><b id="res-jitter">-</b><small>ms</small></span></div>
+      <div class="result ts-res" data-res="down">
+        <span class="label"><span data-icon="arrow-down"></span>다운로드<span class="ts-grade" id="grade-down" hidden></span></span>
+        <span class="value"><b id="res-down">-</b><small>Mbps</small></span>
+        <span class="ts-note" id="note-down"></span>
+      </div>
+      <div class="result ts-res" data-res="up">
+        <span class="label"><span data-icon="arrow-up"></span>업로드<span class="ts-grade" id="grade-up" hidden></span></span>
+        <span class="value"><b id="res-up">-</b><small>Mbps</small></span>
+        <span class="ts-note" id="note-up"></span>
+      </div>
+      <div class="result ts-res" data-res="ping">
+        <span class="label">핑 (응답 속도)<span class="ts-grade" id="grade-ping" hidden></span></span>
+        <span class="value"><b id="res-ping">-</b><small>ms</small></span>
+        <span class="ts-note" id="note-ping"></span>
+      </div>
+      <div class="result ts-res" data-res="jitter">
+        <span class="label">지터 (흔들림)<span class="ts-grade" id="grade-jitter" hidden></span></span>
+        <span class="value"><b id="res-jitter">-</b><small>ms</small></span>
+        <span class="ts-note" id="note-jitter"></span>
+      </div>
+    </div>
+    <div class="panel ts-uses" id="sp-uses" hidden>
+      <span class="small muted">이 속도로 할 수 있는 것</span>
+      <div class="ts-uses-list" id="sp-uses-list"></div>
     </div>
     <div class="panel ts-chart-card">
       <div class="ts-chart-head"><span class="small muted">실시간 속도</span><span class="ts-legend"><i class="down"></i>다운로드 <i class="up"></i>업로드</span></div>
       <canvas id="sp-chart" aria-label="실시간 속도 그래프"></canvas>
     </div>
-    <p class="hint">이 사이트 서버까지의 속도를 잽니다. 서버 위치·혼잡도와 와이파이 상태에 따라 실제 인터넷 속도와 다를 수 있습니다. 속도가 안정되면 바로 끝내므로 보통 수십 MB만 쓰고(최대 약 150MB), 모바일 데이터로 연결된 것이 감지되면 최대 약 45MB로 줄여서 잽니다.</p>
+    <p class="hint">이 사이트 서버까지의 속도를 잽니다. 서버 위치·혼잡도와 와이파이 상태에 따라 실제 인터넷 속도와 다를 수 있습니다. 회선이 빠를수록 동시 연결과 데이터 양을 늘려 정확하게 재고 속도가 안정되면 바로 끝내지만, 기가 인터넷에서는 1GB 이상 쓸 수 있습니다. 모바일 데이터로 연결된 것이 감지되면 최대 약 45MB로 줄여서 잽니다.</p>
   </section>
 </div>
 {% endblock %}

@@ -81,7 +81,7 @@
 .ts-speed-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ts-results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .ts-res { background: var(--surface); border: 1px solid var(--border); transition: border-color .3s, box-shadow .3s; }
-.ts-res .label { display: flex; align-items: center; gap: 6px; }
+.ts-res .label { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; white-space: nowrap; }
 .ts-res .value { display: flex; align-items: baseline; gap: 6px; }
 .ts-res .value b { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; }
 .ts-res .value small { font-size: 13px; color: var(--text-3); font-weight: 600; }
@@ -98,3 +98,44 @@
 .ts-legend i.up { background: #12a594; }
 #sp-chart { display: block; width: 100%; height: 140px; }
 .ts-kv dd.small { font-weight: 400; font-size: 12.5px; color: var(--text-2); }
+
+/* ---------- 등급 색 (1 매우 빠름 ~ 5 매우 느림) ---------- */
+#app { --lv1: #12a150; --lv2: #4f9e1c; --lv3: #c98a00; --lv4: #e46d0e; --lv5: #e5484d; }
+.ts-res[data-lv="1"], #sp-num[data-lv="1"] { --lvc: var(--lv1); }
+.ts-res[data-lv="2"], #sp-num[data-lv="2"] { --lvc: var(--lv2); }
+.ts-res[data-lv="3"], #sp-num[data-lv="3"] { --lvc: var(--lv3); }
+.ts-res[data-lv="4"], #sp-num[data-lv="4"] { --lvc: var(--lv4); }
+.ts-res[data-lv="5"], #sp-num[data-lv="5"] { --lvc: var(--lv5); }
+#sp-num[data-lv]:not([data-lv=""]) { color: var(--lvc); transition: color .3s; }
+.ts-res[data-lv] {
+  border-color: color-mix(in srgb, var(--lvc) 38%, var(--border));
+  background: color-mix(in srgb, var(--lvc) 5%, var(--surface));
+}
+.ts-res[data-lv] .value b { color: var(--lvc); }
+.ts-grade {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px 1px 7px;
+  border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap;
+  color: var(--lvc); background: color-mix(in srgb, var(--lvc) 13%, transparent); animation: ts-pop .4s ease;
+}
+.ts-grade::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.ts-note { font-size: 12.5px; line-height: 1.45; color: var(--text-2); min-height: 1.45em; }
+
+/* ---------- 이 속도로 할 수 있는 것 ---------- */
+.ts-uses { padding: 14px 16px; animation: rise .35s ease; container-type: inline-size; }
+.ts-uses-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+@container (max-width: 560px) { .ts-uses-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ts-use {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; min-width: 0;
+  font-size: 13.5px; font-weight: 600; background: color-mix(in srgb, var(--uc) 7%, var(--surface-2));
+}
+.ts-use span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ts-use i {
+  width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center;
+  font-style: normal; font-size: 11.5px; font-weight: 800; color: #fff; background: var(--uc);
+}
+.ts-use small { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--uc); white-space: nowrap; }
+.ts-use.good { --uc: var(--lv1); }
+.ts-use.ok { --uc: var(--lv3); }
+.ts-use.bad { --uc: var(--lv5); }
+@container (max-width: 340px) { .ts-use { padding: 7px 8px; gap: 6px; font-size: 13px; } .ts-use i { width: 18px; height: 18px; } }
+@media (max-width: 480px) { .ts-results { grid-template-columns: 1fr; gap: 10px; } .ts-res .value b { font-size: 27px; } }

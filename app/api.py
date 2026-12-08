@@ -15,9 +15,9 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 router = APIRouter(prefix="/api")
 
 NO_STORE = {"Cache-Control": "no-store, max-age=0"}
-DOWN_MAX = 50 * 1024 * 1024  # 다운로드 측정 요청 1회 최대 50MB
-UP_MAX = 32 * 1024 * 1024  # 업로드 측정 요청 1회 최대 32MB
-CHUNK = 64 * 1024
+DOWN_MAX = 256 * 1024 * 1024  # 다운로드 측정 요청 1회 최대 256MB (빠른 회선은 큰 요청으로 요청 횟수를 줄임)
+UP_MAX = 32 * 1024 * 1024  # 업로드 측정 요청 1회 최대 32MB (nginx client_max_body_size 32m 와 맞춤)
+CHUNK = 256 * 1024  # 한 번에 보내는 크기 (크게 해서 빠른 회선에서 서버 부담을 줄임)
 _RANDOM = os.urandom(CHUNK)  # 압축되지 않는 데이터 (매번 만들 필요 없음)
 
 
@@ -43,7 +43,7 @@ async def ping():
 
 @router.get("/speed/down")
 async def speed_down(bytes: int = 5 * 1024 * 1024):  # noqa: A002 - 쿼리 이름
-    """다운로드 속도 측정용 데이터. 크기는 1KB ~ 50MB."""
+    """다운로드 속도 측정용 데이터. 크기는 1KB ~ 256MB (측정이 끝나면 브라우저가 중간에 끊음)."""
     size = max(1024, min(int(bytes), DOWN_MAX))
 
     async def gen():

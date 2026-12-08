@@ -370,19 +370,24 @@
      ========================================================== */
   const MB = 1024 * 1024;
   /*
-   * 측정 설정. 속도가 1~2초 안정되면 일찍 끝내므로 보통은 상한보다 훨씬 적게 씁니다.
-   * - time: 한 방향 최대 시간, minTime: 첫 데이터 뒤 최소 측정 시간
-   * - bytes: 한 방향 데이터 상한, per: 요청 1회 크기 상한 (서버 상한: 다운로드 50MB · 업로드 32MB)
-   * 모바일 데이터(또는 데이터 절약 모드)로 보이면 LIGHT 로 줄여서 잽니다.
+   * 측정 방식
+   * - 작은 요청으로 시작해 속도를 보며 동시 연결을 1 → 최대 8개까지 늘리고, 요청 크기도 속도에 맞춰 키웁니다.
+   *   빠른 유선 회선일수록 더 많은 데이터로 재서 회선을 꽉 채운 속도를 잽니다.
+   * - 한 방향당 첫 데이터 이후 최소 5초 ~ 최대 30초. 평균 속도가 더는 변하지 않으면(2.5초 동안 ±3% 이내) 끝냅니다.
+   * - 처음 속도가 오르는 구간(TCP 슬로 스타트), 연결을 늘린 직후, 요청 한도 때문에 쉬던 구간은 결과에서 뺍니다.
+   * - 모바일 데이터(또는 데이터 절약 모드)로 보이면 light 로 데이터 양을 제한합니다 (다운로드 30MB · 업로드 15MB).
+   * 요청 1회 크기 상한: 다운로드 256MB (app/api.py) · 업로드 32MB (app/api.py, nginx client_max_body_size)
    */
   const PROFILES = {
     normal: {
-      down: { time: 6000, minTime: 2500, req: 5, bytes: 100 * MB, per: 25 * MB, probe: 1 * MB },
-      up: { time: 6000, minTime: 2500, req: 5, bytes: 50 * MB, per: 16 * MB, probe: MB / 2 },
+      minTime: 5000, maxTime: 30000, streams: 8,
+      down: { cap: 4096 * MB, per: 256 * MB, first: MB },
+      up: { cap: 2048 * MB, per: 31 * MB, first: MB / 2 },
     },
     light: {
-      down: { time: 5000, minTime: 2000, req: 5, bytes: 30 * MB, per: 10 * MB, probe: MB / 2 },
-      up: { time: 5000, minTime: 2000, req: 5, bytes: 15 * MB, per: 5 * MB, probe: MB / 4 },
+      minTime: 5000, maxTime: 10000, streams: 4,
+      down: { cap: 30 * MB, per: 10 * MB, first: MB / 2 },
+      up: { cap: 15 * MB, per: 5 * MB, first: MB / 4 },
     },
   };
   const isMeteredLink = () => {
@@ -392,12 +397,97 @@
   let PROFILE = PROFILES.normal;
   const PING_N = 10;
 
+  /*
+   * 운영 서버(nginx)는 속도 측정 요청을 IP 당 초당 2회(순간 10회까지)로 제한합니다.
+   * 한도에 걸려 측정이 끊기지 않도록 브라우저에서도 같은 규칙(여유를 두고 순간 9회 · 초당 1.9회)으로 요청 횟수를 조절합니다.
+   * 개발용 로컬 서버에는 이런 제한이 없으므로 적용하지 않습니다.
+   */
+  const LIMITED = !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  const bucket = { cap: 9, rate: 1.9, tokens: 9, at: performance.now() };
+  const refill = () => {
+    const now = performance.now();
+    bucket.tokens = Math.min(bucket.cap, bucket.tokens + ((now - bucket.at) / 1000) * bucket.rate);
+    bucket.at = now;
+  };
+
   const SP = { running: false, ctrl: null, xhrs: new Set(), phase: null, target: 0, shown: 0, unit: 'Mbps', series: { down: [], up: [] }, overall: 0, label: '', result: {} };
   let bgProgress = null;
   const rnd = () => Math.random().toString(36).slice(2, 10);
   const rateError = () => Object.assign(new Error('rate'), { userMessage: '요청이 많아 잠시 제한되었습니다. 30초쯤 뒤에 다시 시도하세요' });
   const netError = () => Object.assign(new Error('net'), { userMessage: '측정 중 연결이 끊겼습니다. 다시 시도해 보세요' });
+  const httpError = (status) => Object.assign(new Error(String(status)), { status });
   const isAbort = (e) => e?.name === 'AbortError' || e?.aborted;
+  /** ms 동안 기다림 (signal 이 끊기면 바로 끝남) */
+  const sleep = (ms, signal) => new Promise((resolve) => {
+    if (signal?.aborted) { resolve(); return; }
+    const done = () => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+
+  /* ---------- 등급: 빠른지 느린지 색으로 ---------- */
+  const SPEED_NAMES = ['매우 빠름', '빠름', '보통', '느림', '매우 느림'];
+  const GRADES = {
+    // low: 값이 작을수록 좋음. cuts: 1~4등급의 경계
+    ping: {
+      low: true, cuts: [20, 50, 100, 200], names: SPEED_NAMES,
+      notes: ['온라인 게임·화상회의도 아주 쾌적해요', '게임·화상회의에 충분해요', '웹·영상은 괜찮고, 빠른 게임은 조금 늦게 느껴질 수 있어요', '화상회의·게임에서 지연이 느껴질 수 있어요', '페이지를 여는 것부터 답답할 수 있어요'],
+    },
+    jitter: {
+      low: true, cuts: [5, 15, 30, 60], names: ['매우 안정', '안정', '보통', '불안정', '매우 불안정'],
+      notes: ['통화·게임이 끊김 없이 안정적이에요', '실시간 통화·게임에 문제없어요', '가끔 통화 소리나 게임이 끊길 수 있어요', '통화·화상회의가 자주 끊길 수 있어요', '실시간 서비스는 쓰기 어려울 수 있어요'],
+    },
+    down: {
+      low: false, cuts: [500, 100, 25, 5], names: SPEED_NAMES,
+      notes: ['기가 인터넷급, 큰 파일도 금방 받아요', '4K 영상·큰 파일 받기도 여유 있어요', 'HD 영상·화상회의에 충분해요', '웹 서핑·일반 화질 영상 정도는 괜찮아요', '웹 페이지도 느리게 열릴 수 있어요'],
+    },
+    up: {
+      low: false, cuts: [300, 50, 10, 3], names: SPEED_NAMES,
+      notes: ['큰 파일·영상도 금방 올려요', '고화질 방송·큰 파일 올리기도 여유 있어요', '화상회의·사진 올리기에 충분해요', '메신저·작은 파일 정도는 괜찮아요', '사진 한 장 올리는 것도 오래 걸릴 수 있어요'],
+    },
+  };
+  function grade(kind, v) {
+    if (!Number.isFinite(v)) return null;
+    const g = GRADES[kind];
+    let i = 0;
+    while (i < 4 && (g.low ? v > g.cuts[i] : v < g.cuts[i])) i++;
+    return { lv: i + 1, name: g.names[i], note: g.notes[i] };
+  }
+  function showGrade(kind, v) {
+    const box = $(`.ts-res[data-res="${kind}"]`);
+    const pill = $(`#grade-${kind}`);
+    const gr = grade(kind, v);
+    if (gr) box.dataset.lv = gr.lv; else box.removeAttribute('data-lv');
+    pill.textContent = gr ? gr.name : '';
+    pill.hidden = !gr;
+    $(`#note-${kind}`).textContent = gr ? gr.note : '';
+  }
+  const clearGrades = () => ['down', 'up', 'ping', 'jitter'].forEach((k) => showGrade(k, NaN));
+
+  /* ---------- 이 속도로 할 수 있는 것 (2: 원활, 1: 보통, 0: 어려움) ---------- */
+  const USES = [
+    ['웹 서핑', (r) => (r.down >= 5 && r.ping <= 150 ? 2 : r.down >= 1 ? 1 : 0)],
+    ['HD 영상', (r) => (r.down >= 10 ? 2 : r.down >= 5 ? 1 : 0)],
+    ['4K 영상', (r) => (r.down >= 35 ? 2 : r.down >= 20 ? 1 : 0)],
+    ['화상회의', (r) => (r.down >= 5 && r.up >= 3 && r.ping <= 100 && r.jitter <= 30 ? 2
+      : r.down >= 2 && r.up >= 1 && r.ping <= 250 && r.jitter <= 60 ? 1 : 0)],
+    ['온라인 게임', (r) => (r.ping <= 50 && r.jitter <= 15 && r.down >= 3 ? 2 : r.ping <= 100 && r.jitter <= 30 ? 1 : 0)],
+    ['파일 올리기', (r) => (r.up >= 50 ? 2 : r.up >= 10 ? 1 : 0)],
+  ];
+  const USE_STATE = [['bad', '✕', '어려움'], ['ok', '△', '보통'], ['good', '✓', '원활']];
+  function renderUses(r) {
+    const list = $('#sp-uses-list');
+    list.innerHTML = '';
+    USES.forEach(([name, fn]) => {
+      const [cls, mark, word] = USE_STATE[fn(r)];
+      const el = document.createElement('div');
+      el.className = `ts-use ${cls}`;
+      el.innerHTML = `<i aria-hidden="true">${mark}</i><span></span><small>${word}</small>`;
+      el.querySelector('span').textContent = name;
+      list.appendChild(el);
+    });
+    $('#sp-uses').hidden = false;
+  }
 
   /* ---------- 계기판 ---------- */
   const G = { cx: 150, cy: 150, r: 110, start: 150, sweep: 240 };
@@ -443,7 +533,11 @@
     const f = isMs ? 0 : fracOf(SP.shown);
     $('#g-fg').style.strokeDasharray = `${(f * 1000).toFixed(1)} 2000`;
     placeKnob(f);
-    $('#sp-num').textContent = isMs ? (SP.shown > 0 ? Math.round(SP.shown) : '-') : fmtMbps(SP.shown);
+    const num = $('#sp-num');
+    num.textContent = isMs ? (SP.shown > 0 ? Math.round(SP.shown) : '-') : fmtMbps(SP.shown);
+    // 핑은 숫자 색으로 빠름(초록) ~ 느림(빨강)
+    const lv = isMs && SP.shown > 0 ? String(grade('ping', SP.shown).lv) : '';
+    if (num.dataset.lv !== lv) num.dataset.lv = lv;
     $('#sp-unit').textContent = SP.unit;
     if (SP.running || Math.abs(SP.target - SP.shown) > 0.005) gaugeRaf = requestAnimationFrame(gaugeLoop);
     else gaugeRaf = 0;
@@ -495,9 +589,14 @@
     }
     g.textAlign = 'center';
     g.textBaseline = 'top';
-    const spanMs = Math.max(PROFILE.down.time, PROFILE.up.time);
+    // 가로축: 측정이 길어지면 늘어남 (최소 10초, 5초 단위)
+    const lastT = (s) => (s.length ? s[s.length - 1][0] : 0);
+    const spanMs = Math.max(10000, Math.ceil(Math.max(lastT(SP.series.down), lastT(SP.series.up)) / 5000) * 5000);
     const spanS = spanMs / 1000;
-    for (let s = 0; s <= spanS; s += spanS > 5 ? 2 : 1) g.fillText(`${s}초`, padL + (iw * s) / spanS, padT + ih + 3);
+    for (let s = 0; s <= spanS; s += spanS <= 10 ? 2 : 5) {
+      g.textAlign = s === spanS ? 'right' : 'center'; // 마지막 눈금은 잘리지 않게 오른쪽 맞춤
+      g.fillText(`${s}초`, padL + (iw * s) / spanS + (s === spanS ? 6 : 0), padT + ih + 3);
+    }
     const line = (pts, color) => {
       if (pts.length < 2) return;
       const X = (t) => padL + (iw * Math.min(t, spanMs)) / spanMs;
@@ -544,36 +643,6 @@
     box.classList.remove('got'); void box.offsetWidth; box.classList.add('got');
   };
 
-  /** 최근 약 1초 동안의 속도 (Mbps) */
-  function makeMeter() {
-    let total = 0;
-    const pts = [];
-    const all = [];
-    return {
-      add(n) { if (n > 0) total += n; },
-      get total() { return total; },
-      sample(now = performance.now()) {
-        pts.push([now, total]);
-        all.push([now, total]);
-        while (pts.length > 2 && now - pts[1][0] >= 1000) pts.shift();
-        const [t0, b0] = pts[0];
-        return now > t0 ? ((total - b0) * 8) / ((now - t0) / 1000) / 1e6 : 0;
-      },
-      /** 처음 25%(연결이 빨라지는 구간)는 빼고 계산한 평균 속도 */
-      final(tStart, tEnd) {
-        const dur = tEnd - tStart;
-        if (dur <= 0 || !total) return 0;
-        if (dur < 400 || all.length < 4) return (total * 8) / (dur / 1000) / 1e6;
-        const cut = tStart + dur * 0.25;
-        let base = all[0];
-        for (const p of all) { if (p[0] <= cut) base = p; else break; }
-        const bytes = total - base[1];
-        const secs = (tEnd - base[0]) / 1000;
-        return secs > 0 ? (bytes * 8) / secs / 1e6 : 0;
-      },
-    };
-  }
-
   /* ---------- 핑 ---------- */
   async function runPing(signal) {
     setGauge(0, 'ms');
@@ -600,135 +669,272 @@
     SP.result.jitter = jitter;
     showResult('ping', median < 10 ? median.toFixed(1) : String(Math.round(median)));
     showResult('jitter', jitter < 10 ? jitter.toFixed(1) : String(Math.round(jitter)));
+    showGrade('ping', median);
+    showGrade('jitter', jitter);
   }
 
   /* ---------- 다운로드 · 업로드 공통 진행 ---------- */
   async function runTransfer(kind, signal) {
-    const cfg = PROFILE[kind];
-    const meter = makeMeter();
-    const phaseCtrl = new AbortController();
-    const stopPhase = () => phaseCtrl.abort();
-    signal.addEventListener('abort', stopPhase, { once: true });
-    const t0 = performance.now();
-    let reqs = 0, planned = 0, firstByte = null;
-    SP.series[kind] = [];
-    setGauge(0, 'Mbps');
+    const P = PROFILE;
+    const cfg = P[kind];
     setPhase(kind, 0, kind === 'down' ? '다운로드 속도를 재는 중…' : '업로드 속도를 재는 중…');
+    if (LIMITED) {
+      // 앞 단계에서 요청 한도를 거의 다 썼으면(아주 빠른 회선) 조금 채워질 때까지 기다렸다 시작
+      refill();
+      const need = Math.min(bucket.cap, 7) - bucket.tokens;
+      if (need > 0) await sleep(Math.min(4000, (need / bucket.rate) * 1000), signal);
+      if (signal.aborted) throw new DOMException('aborted', 'AbortError');
+    }
+    const ctrl = new AbortController(); // 이 방향 측정을 끝낼 때
+    const t0 = performance.now();
+    const st = { total: 0, planned: 0, reqs: 0, streams: 0, waiting: 0, waitSince: null, r429: 0, lastRamp: t0, firstByte: null, failed: null, reqBps: 0 };
+    const samples = []; // [시각, 누적 바이트, 모든 연결이 쉬지 않고 있었는지]
+    const est = []; // [시각, 결과 속도, 측정 구간 길이] (수렴 판단용)
+    const settle = Math.max(1000, 5 * (SP.result.ping || 0)); // 연결을 늘린 뒤 속도가 오를 때까지 빼는 시간
+    const workers = new Set();
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      samples.push([performance.now(), st.total, st.waiting === 0]);
+      ctrl.abort();
+    };
+    signal.addEventListener('abort', stop, { once: true });
 
-    const recent = []; // 최근 1초 속도들 (안정됐는지 판단용)
-    const ticker = setInterval(() => {
+    const add = (n) => {
+      if (!(n > 0)) return;
+      if (st.firstByte == null) {
+        st.firstByte = performance.now();
+        samples.push([st.firstByte, st.total, st.waiting === 0]);
+      }
+      st.total += n;
+    };
+    /** 최근 ms 동안의 속도 (Mbps) */
+    const rateOver = (ms) => {
+      const n = samples.length;
+      if (n < 2) return 0;
+      const [tn, bn] = samples[n - 1];
+      let j = 0;
+      for (let k = n - 2; k >= 0; k--) if (tn - samples[k][0] >= ms) { j = k; break; }
+      const [tj, bj] = samples[j];
+      return tn > tj ? ((bn - bj) * 8) / ((tn - tj) / 1000) / 1e6 : 0;
+    };
+    /** 다음 요청 크기를 정할 때 쓰는 지금 속도 (바이트/초) */
+    const liveBps = () => {
+      if (st.firstByte == null) return 0;
       const now = performance.now();
-      const v = meter.sample(now);
-      if (meter.total && firstByte == null) firstByte = now;
-      // 속도가 충분히 안정되면 일찍 끝냄 (빠르게 + 데이터 절약)
-      if (firstByte != null) {
-        recent.push(v);
-        if (recent.length > 8) recent.shift();
-        if (now - firstByte >= cfg.minTime && recent.length >= 8) {
-          const mean = recent.reduce((a, b) => a + b, 0) / recent.length;
-          const spread = mean > 0 ? Math.max(...recent.map((x) => Math.abs(x - mean))) / mean : 1;
-          if (spread < 0.06) stopPhase();
+      let base = [st.firstByte, 0];
+      for (let k = samples.length - 1; k >= 0; k--) if (now - samples[k][0] >= 1500) { base = samples[k]; break; }
+      return now > base[0] ? (st.total - base[1]) / ((now - base[0]) / 1000) : 0;
+    };
+    /**
+     * 결과 속도 (Mbps): 첫 데이터 뒤 속도가 오르는 구간, 연결을 늘린 직후, 요청 한도 때문에 쉬던 구간을 뺀 평균.
+     * main: 정상 구간이 1초 이상 있어 그것만으로 계산했는지
+     */
+    const measure = () => {
+      const n = samples.length;
+      if (st.firstByte == null || n < 2) return { mbps: 0, ms: 0, main: false };
+      const end = samples[n - 1][0];
+      const sum = (from, needFull) => {
+        let bytes = 0, ms = 0;
+        for (let i = 1; i < n; i++) {
+          const [ta, ba, fa] = samples[i - 1];
+          const [tb, bb, fb] = samples[i];
+          if (ta < from || (needFull && !(fa && fb))) continue;
+          bytes += bb - ba;
+          ms += tb - ta;
+        }
+        return { mbps: ms > 0 ? (bytes * 8) / (ms / 1000) / 1e6 : 0, ms };
+      };
+      const warm = st.firstByte + Math.min(2000, (end - st.firstByte) * 0.2);
+      let r = sum(Math.max(warm, st.lastRamp + settle), true);
+      if (r.ms >= 1000) return { ...r, main: true };
+      // 아주 빠른 회선이라 요청 한도에 먼저 닿았거나 너무 짧게 끝난 경우: 구간을 넓혀서
+      r = sum(st.firstByte + Math.min(500, (end - st.firstByte) * 0.2), true);
+      if (r.ms >= 300) return { ...r, main: false };
+      r = sum(st.firstByte, true);
+      if (r.ms > 0) return { ...r, main: false };
+      return { ...sum(st.firstByte, false), main: false };
+    };
+    /** 결과 속도가 2.5초 넘게 ±3% 안에서 움직이지 않으면 충분히 잰 것 */
+    const converged = (now) => {
+      const cur = est[est.length - 1];
+      if (!cur || cur[2] < 2000 || !(cur[1] > 0)) return false;
+      let count = 0, oldest = now;
+      for (let i = est.length - 1; i >= 0 && est[i][0] >= now - 3000; i--) {
+        if (est[i][2] <= 0 || Math.abs(est[i][1] - cur[1]) / cur[1] > 0.03) return false;
+        count++;
+        oldest = est[i][0];
+      }
+      // 다른 탭을 보는 동안 타이머가 느려져도(초당 1회) 판단할 수 있게 개수 대신 시간 폭으로
+      return count >= 3 && now - oldest >= 2400;
+    };
+
+    const beginWait = () => { if (st.waiting++ === 0) st.waitSince = performance.now(); };
+    const endWait = () => { if (--st.waiting === 0) st.waitSince = null; };
+    /** 요청 한 번 쓸 수 있을 때까지 기다림 (기다리는 동안은 결과 계산에서 빠짐) */
+    const takeToken = async () => {
+      for (;;) {
+        refill();
+        if (bucket.tokens >= 1) { bucket.tokens -= 1; return true; }
+        beginWait();
+        await sleep(((1 - bucket.tokens) / bucket.rate) * 1000 + 15, ctrl.signal);
+        endWait();
+        if (ctrl.signal.aborted) return false;
+      }
+    };
+    /** 요청 1회 크기: 첫 요청은 작게, 그 뒤로는 한 번에 몇 초씩 걸리도록 (요청 횟수는 초당 약 1.2회 이하) */
+    const nextSize = () => {
+      if (!st.reqs || st.firstByte == null) return cfg.first;
+      // 연결 하나의 속도: 끝난 요청들의 속도 (요청 한도로 쉰 시간이 섞이지 않음)
+      const perStream = st.reqBps || liveBps() / Math.max(1, st.streams);
+      const secs = Math.max(3, st.streams / 1.2);
+      return Math.max(128 * 1024, Math.min(cfg.per, perStream * secs));
+    };
+    const worker = async () => {
+      while (!ctrl.signal.aborted) {
+        const left = cfg.cap - st.planned;
+        if (left < 64 * 1024) return;
+        if (LIMITED && !(await takeToken())) return;
+        const size = Math.round(Math.min(nextSize(), left));
+        st.planned += size;
+        st.reqs++;
+        try {
+          const rt = performance.now();
+          await (kind === 'down' ? downOne(size, ctrl.signal, add) : upOne(size, ctrl.signal, add));
+          const bps = size / Math.max(0.001, (performance.now() - rt) / 1000);
+          st.reqBps = st.reqBps ? st.reqBps * 0.5 + bps * 0.5 : bps;
+        } catch (e) {
+          if (ctrl.signal.aborted || isAbort(e)) return;
+          if (e?.status === 429) {
+            // 서버 요청 한도: 잠깐 쉬었다가 다시 (쉬는 구간은 결과에서 빠짐)
+            st.planned -= size;
+            bucket.tokens = 0;
+            bucket.at = performance.now();
+            if (++st.r429 > 40) { st.failed = rateError(); stop(); return; }
+            beginWait();
+            await sleep(800, ctrl.signal);
+            endWait();
+            continue;
+          }
+          st.failed = e?.userMessage ? e : netError();
+          stop();
+          return;
         }
       }
+    };
+    const spawn = (n) => {
+      for (let i = 0; i < n; i++) {
+        st.streams++;
+        const p = worker().catch(() => {}).finally(() => {
+          workers.delete(p);
+          st.streams--;
+          if (!workers.size) stop(); // 데이터 상한까지 다 씀
+        });
+        workers.add(p);
+      }
+    };
+
+    const tick = () => {
+      if (stopped) return;
+      const now = performance.now();
+      samples.push([now, st.total, st.waiting === 0]);
+      const v = rateOver(1000);
+      const m = measure();
+      est.push([now, m.mbps, m.main ? m.ms : 0]);
+      const since = st.firstByte == null ? 0 : now - st.firstByte;
+      // 속도를 보고 동시 연결 늘리기 (5Mbps → 2개, 15 → 3, 35 → 4, 75 → 5, 155 → 6, 315 → 7, 635Mbps 이상 → 8개)
+      if (st.firstByte != null && st.streams < P.streams && now - st.lastRamp >= 400 && cfg.cap - st.planned > cfg.first) {
+        const perReq = ((st.reqBps * 8) / 1e6) * st.streams; // 끝난 요청 속도 × 연결 수 (쉬는 시간 제외)
+        const want = Math.min(P.streams, 1 + Math.floor(Math.log2(1 + Math.max(v, rateOver(2000), perReq) / 5)));
+        if (want > st.streams) {
+          st.lastRamp = now;
+          spawn(Math.min(2, want - st.streams));
+        }
+      }
+      if (now - t0 >= P.maxTime || st.total >= cfg.cap) stop();
+      else if (since >= P.minTime && converged(now)) stop();
+      // 요청 한도에 닿아 계속 쉬어야 하는 상황 (아주 빠른 회선): 더 재도 정확해지지 않으므로 끝냄
+      else if (st.waitSince != null && now - st.waitSince >= 1000 && since >= 3000 && (m.main || now - st.waitSince >= 4000)) stop();
       setGauge(v);
       SP.series[kind].push([now - t0, v]);
       drawChart();
       $(`#res-${kind}`).textContent = fmtMbps(v);
-      setPhase(kind, (now - t0) / cfg.time, null);
-    }, 150);
+      const el = now - t0;
+      setPhase(kind, el < P.minTime ? (0.7 * el) / P.minTime : 0.7 + 0.28 * (1 - Math.exp(-(el - P.minTime) / 4000)), null);
+    };
 
-    const one = (size) => (kind === 'down' ? downOne(size, phaseCtrl.signal, meter) : upOne(size, phaseCtrl.signal, meter));
-    const timer = setTimeout(stopPhase, cfg.time);
-    try {
-      // 1) 작은 요청으로 대략적인 속도 확인
-      reqs++; planned += cfg.probe;
-      const p0 = performance.now();
-      await one(cfg.probe);
-      const probeBps = cfg.probe / Math.max(0.001, (performance.now() - p0) / 1000);
-      // 2) 남은 시간을 채울 만큼 크기를 정해 여러 갈래로 동시에
-      const remain = cfg.time - (performance.now() - t0);
-      if (remain > 800 && reqs < cfg.req) {
-        const mbps = (probeBps * 8) / 1e6;
-        const streams = mbps > 50 ? 3 : mbps > 8 ? 2 : 1;
-        const want = Math.min(cfg.bytes - planned, probeBps * (remain / 1000) * 1.6);
-        const per = Math.max(256 * 1024, Math.min(cfg.per, Math.floor(want / streams)));
-        const worker = async () => {
-          while (!phaseCtrl.signal.aborted && reqs < cfg.req && planned + per <= cfg.bytes && performance.now() - t0 < cfg.time - 600) {
-            reqs++; planned += per;
-            await one(per);
-          }
-        };
-        await Promise.all(Array.from({ length: streams }, worker));
-      }
-    } catch (e) {
-      // 시간 제한으로 끊은 경우는 정상 종료
-      if (!(isAbort(e) && !signal.aborted)) throw e;
-    } finally {
-      clearTimeout(timer);
-      clearInterval(ticker);
-      signal.removeEventListener('abort', stopPhase);
-      phaseCtrl.abort();
-    }
+    SP.series[kind] = [];
+    setGauge(0, 'Mbps');
+    const ticker = setInterval(tick, 200);
+    spawn(1);
+    await new Promise((resolve) => (stopped ? resolve() : ctrl.signal.addEventListener('abort', resolve, { once: true })));
+    clearInterval(ticker);
+    signal.removeEventListener('abort', stop);
+    await Promise.race([Promise.allSettled([...workers]), sleep(1500)]);
     if (signal.aborted) throw new DOMException('aborted', 'AbortError');
-    const end = performance.now();
-    const result = meter.final(firstByte ?? t0, end);
+    if (!st.total) throw st.failed || netError();
+    const m = measure();
+    if (st.failed && m.ms < 1000) throw st.failed;
+    const result = m.mbps;
     SP.result[kind] = result;
-    SP.series[kind].push([end - t0, result]);
+    SP.series[kind].push([performance.now() - t0, result]);
     drawChart();
     setGauge(result);
     showResult(kind, fmtMbps(result));
-    SP.reqCount = (SP.reqCount || 0) + reqs;
-    SP.used = (SP.used || 0) + meter.total;
+    showGrade(kind, result);
+    SP.reqCount = (SP.reqCount || 0) + st.reqs;
+    SP.used = (SP.used || 0) + st.total;
     return result;
   }
 
-  async function downOne(size, signal, meter) {
+  async function downOne(size, signal, add) {
     const r = await fetch(`/api/speed/down?bytes=${size}&n=${rnd()}`, { cache: 'no-store', signal });
-    if (r.status === 429) throw rateError();
+    if (r.status === 429) { r.body?.cancel().catch(() => {}); throw httpError(429); }
     if (!r.ok || !r.body) throw netError();
     const reader = r.body.getReader();
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        meter.add(value.byteLength);
+        add(value.byteLength);
       }
     } finally {
       try { reader.releaseLock(); } catch { /* 이미 끝남 */ }
     }
   }
 
-  // 업로드용 무작위 데이터 (한 번 만들어 재사용)
-  const blobCache = new Map();
-  function randomBlob(size) {
-    if (blobCache.has(size)) return blobCache.get(size);
-    const buf = new Uint8Array(size);
-    for (let i = 0; i < size; i += 65536) crypto.getRandomValues(buf.subarray(i, Math.min(size, i + 65536)));
-    const b = new Blob([buf], { type: 'application/octet-stream' });
-    blobCache.set(size, b);
-    return b;
+  // 업로드용 무작위 데이터: 1MB 를 이어 붙인 Blob 하나를 잘라 씀 (요청마다 새로 만들지 않음)
+  let upBlob = null;
+  function upData(size) {
+    if (!upBlob || upBlob.size < size) {
+      const chunk = new Uint8Array(MB);
+      for (let i = 0; i < MB; i += 65536) crypto.getRandomValues(chunk.subarray(i, i + 65536));
+      upBlob = new Blob(Array(Math.ceil(size / MB)).fill(chunk), { type: 'application/octet-stream' });
+    }
+    return upBlob.slice(0, size);
   }
-  function upOne(size, signal, meter) {
+  function upOne(size, signal, add) {
     return new Promise((resolve, reject) => {
       if (signal.aborted) { reject(new DOMException('aborted', 'AbortError')); return; }
       const xhr = new XMLHttpRequest();
       SP.xhrs.add(xhr);
       let sent = 0;
-      const cleanup = () => { SP.xhrs.delete(xhr); signal.removeEventListener('abort', onAbort); };
       const onAbort = () => xhr.abort();
+      const cleanup = () => { SP.xhrs.delete(xhr); signal.removeEventListener('abort', onAbort); };
       signal.addEventListener('abort', onAbort, { once: true });
-      xhr.upload.onprogress = (e) => { meter.add(e.loaded - sent); sent = e.loaded; };
+      xhr.upload.onprogress = (e) => { add(e.loaded - sent); sent = e.loaded; };
       xhr.onload = () => {
         cleanup();
-        if (xhr.status === 429) reject(rateError());
-        else if (xhr.status >= 200 && xhr.status < 300) { meter.add(size - sent); sent = size; resolve(); }
+        if (xhr.status === 429) reject(httpError(429));
+        else if (xhr.status >= 200 && xhr.status < 300) { add(size - sent); sent = size; resolve(); }
         else reject(netError());
       };
       xhr.onerror = () => { cleanup(); reject(netError()); };
       xhr.onabort = () => { cleanup(); reject(new DOMException('aborted', 'AbortError')); };
       xhr.open('POST', `/api/speed/up?n=${rnd()}`);
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-      xhr.send(randomBlob(size));
+      xhr.send(upData(size));
     });
   }
 
@@ -748,6 +954,8 @@
     PROFILE = isMeteredLink() ? PROFILES.light : PROFILES.normal;
     SP.series = { down: [], up: [] };
     ['down', 'up', 'ping', 'jitter'].forEach((k) => { $(`#res-${k}`).textContent = '-'; });
+    clearGrades();
+    $('#sp-uses').hidden = true;
     drawChart();
     setRunningUI(true);
     $('#sum-speed').textContent = '측정 중…';
@@ -763,14 +971,15 @@
       U.$$('.ts-res').forEach((r) => r.classList.remove('live'));
       setGauge(SP.result.down || 0);
       const { down, up, ping } = SP.result;
+      renderUses(SP.result);
       $('#sum-speed').textContent = `↓ ${fmtMbps(down)} · ↑ ${fmtMbps(up)}`;
       $('#sum-speed-sub').textContent = `Mbps · 핑 ${Math.round(ping)}ms · 누르면 재측정`;
       bgProgress?.done(`↓ ${fmtMbps(down)} · ↑ ${fmtMbps(up)} Mbps`);
     } catch (e) {
       U.$$('.ts-res').forEach((r) => r.classList.remove('live'));
       // 끝까지 재지 못한 항목은 중간값을 지우고 '-' 로
-      ['down', 'up'].forEach((k) => { if (SP.result[k] == null) $(`#res-${k}`).textContent = '-'; });
-      if (SP.result.ping == null) { $('#res-ping').textContent = '-'; $('#res-jitter').textContent = '-'; }
+      ['down', 'up'].forEach((k) => { if (SP.result[k] == null) { $(`#res-${k}`).textContent = '-'; showGrade(k, NaN); } });
+      if (SP.result.ping == null) { $('#res-ping').textContent = '-'; $('#res-jitter').textContent = '-'; showGrade('ping', NaN); showGrade('jitter', NaN); }
       if (isAbort(e)) {
         $('#sp-phase').textContent = '측정을 중지했습니다';
         bgProgress?.close();
@@ -833,9 +1042,10 @@
     sec('연결', $('#kv-conn'));
     const r = SP.result;
     if (r.down || r.up || r.ping) {
+      const gn = (k) => { const g = grade(k, r[k]); return g ? ` (${g.name})` : ''; };
       lines.push('', '■ 인터넷 속도 (이 사이트 서버 기준)',
-        `- 다운로드: ${fmtMbps(r.down)} Mbps`, `- 업로드: ${fmtMbps(r.up)} Mbps`,
-        `- 핑: ${r.ping != null ? Math.round(r.ping) : '-'} ms`, `- 지터: ${r.jitter != null ? r.jitter.toFixed(1) : '-'} ms`);
+        `- 다운로드: ${fmtMbps(r.down)} Mbps${gn('down')}`, `- 업로드: ${fmtMbps(r.up)} Mbps${gn('up')}`,
+        `- 핑: ${r.ping != null ? Math.round(r.ping) : '-'} ms${gn('ping')}`, `- 지터: ${r.jitter != null ? r.jitter.toFixed(1) : '-'} ms${gn('jitter')}`);
     }
     U.copy(lines.join('\n'), '모든 정보를 복사했습니다');
   });
