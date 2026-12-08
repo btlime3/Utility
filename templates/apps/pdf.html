@@ -168,22 +168,6 @@
 
 <section class="pw-work" id="pw-work" hidden>
   <aside class="pw-side" id="pw-side">
-    <div class="pw-panel">
-      <div class="pw-panel-head">
-        <h2>파일 <span class="pw-count" id="pw-file-count"></span></h2>
-        <label class="pw-sort" title="파일 순서">
-          <span data-icon="sort"></span>
-          <select class="select" id="pw-sort" aria-label="파일 정렬">
-            <option value="arrival">들어온 순서</option>
-            <option value="name">이름순</option>
-            <option value="name-desc">이름 역순</option>
-            <option value="custom" disabled>직접 정렬</option>
-          </select>
-        </label>
-      </div>
-      <div class="pw-files" id="pw-files"></div>
-    </div>
-
     <div class="pw-panel pw-pv" id="pw-pv">
       <div class="pw-pv-cap">
         <div class="pw-pv-title" id="pw-pv-title"></div>
@@ -199,6 +183,22 @@
       </div>
       <div class="pw-pv-stage" id="pw-pv-stage" title="클릭하면 화면 가운데에 크게 봅니다"><p class="pw-pv-empty">페이지를 클릭하면 여기에 크게 보입니다</p></div>
     </div>
+    <div class="pw-panel pw-filepanel">
+      <div class="pw-panel-head">
+        <h2>파일 <span class="pw-count" id="pw-file-count"></span></h2>
+        <label class="pw-sort" title="파일 순서">
+          <span data-icon="sort"></span>
+          <select class="select" id="pw-sort" aria-label="파일 정렬">
+            <option value="arrival">들어온 순서</option>
+            <option value="name">이름순</option>
+            <option value="name-desc">이름 역순</option>
+            <option value="custom" disabled>직접 정렬</option>
+          </select>
+        </label>
+      </div>
+      <div class="pw-files" id="pw-files"></div>
+    </div>
+
     <div class="pw-resize" id="pw-resize" role="separator" aria-orientation="vertical" aria-label="왼쪽 패널 너비 조절" title="끌어서 너비 조절 · 두 번 클릭하면 원래대로"></div>
   </aside>
 

@@ -662,13 +662,18 @@
   pvStage.addEventListener('click', (e) => { if (e.target.closest('canvas')) openLightbox(pvUid); });
 
   /* 왼쪽 패널 너비: 사이의 손잡이를 끌어 조절 (이 브라우저에 기억) */
-  const SIDE_KEY = 'utility.pdf.sideWidth';
+  const SIDE_KEY = 'utility.pdf.sidebar';
   const resizer = $('#pw-resize');
-  const sideMax = () => Math.max(320, Math.min(900, Math.round(work.clientWidth * 0.62)));
+  // 오른쪽 격자에 최소 2쪽은 남도록
+  const sideMax = () => Math.max(320, Math.min(1100, work.clientWidth - 380));
   const setSideWidth = (w, save) => {
-    if (w == null) { work.style.removeProperty('--pw-side-w'); if (save) localStorage.removeItem(SIDE_KEY); return; }
+    if (w == null) {
+      work.style.removeProperty('--pw-side-w'); work.classList.remove('has-side-w');
+      if (save) { try { localStorage.removeItem(SIDE_KEY); } catch { /* 무시 */ } }
+      return;
+    }
     const v = Math.round(Math.max(280, Math.min(sideMax(), w)));
-    work.style.setProperty('--pw-side-w', `${v}px`);
+    work.style.setProperty('--pw-side-w', `${v}px`); work.classList.add('has-side-w');
     if (save) { try { localStorage.setItem(SIDE_KEY, String(v)); } catch { /* 저장 못 해도 무시 */ } }
   };
   try { const w = Number(localStorage.getItem(SIDE_KEY)); if (w > 0) setSideWidth(w); } catch { /* 무시 */ }

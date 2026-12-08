@@ -59,10 +59,14 @@
 #pw-drop { min-height: 280px; }
 
 /* ---------- 작업 공간: 2단 ---------- */
+/* 기본: 오른쪽 격자는 한 줄에 4쪽 너비로 두고, 남는 공간은 모두 왼쪽 크게 보기에 줌.
+   손잡이로 왼쪽 너비를 정하면(.has-side-w) 그 너비를 쓰고 격자가 나머지를 채움 */
 .pw-work {
-  --pw-side-top: 190px;
-  display: grid; grid-template-columns: var(--pw-side-w, clamp(360px, 32vw, 500px)) minmax(0, 1fr); gap: 16px; align-items: start;
+  --pw-side-top: 182px; /* 고정 도구 막대 아래 */
+  --pw-main-w: 700px; /* 4 × 약 150px 칸 + 간격 + 여백 */
+  display: grid; grid-template-columns: minmax(360px, 1fr) minmax(0, var(--pw-main-w)); gap: 16px; align-items: start;
 }
+.pw-work.has-side-w { grid-template-columns: var(--pw-side-w) minmax(0, 1fr); }
 .pw-side {
   position: sticky; top: var(--pw-side-top);
   height: calc(100vh - var(--pw-side-top) - 16px); min-height: 420px;
@@ -80,7 +84,7 @@
 .pw-count { font-size: 12px; font-weight: 600; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .pw-sort { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); }
 .pw-sort .select { height: 30px; width: auto; padding: 2px 8px; font-size: 13px; }
-.pw-files { display: flex; flex-direction: column; gap: 2px; max-height: 24vh; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+.pw-files { display: flex; flex-direction: column; gap: 2px; max-height: 22vh; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
 .pw-file {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 8px;
   padding: 6px 4px 6px 8px; border-radius: 10px;
@@ -143,8 +147,10 @@ div.pw-file-body { cursor: default; }
 .pw-resize:hover::after, .pw-resize.is-active::after { opacity: 1; background: var(--accent); }
 html.pw-resizing, html.pw-resizing * { cursor: col-resize !important; user-select: none !important; }
 .pw-pv-empty { margin: 0; padding: 20px; text-align: center; font-size: 13.5px; color: var(--text-3); }
-.pw-pv-cap { display: flex; flex-direction: column; gap: 6px; }
-.pw-pv-title { display: flex; min-height: 22px; }
+/* 배지와 이동 버튼을 한 줄에 (좁으면 두 줄) — 크게 보기 칸에 높이를 더 줌 */
+.pw-pv-cap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.pw-pv-title { display: flex; min-height: 22px; min-width: 0; max-width: 100%; }
+.pw-pv-cap .pw-pv-nav { flex: 1; min-width: 240px; }
 .pw-pv-title .pw-badge { font-size: 12.5px; padding: 3px 10px; }
 .pw-pv-nav { display: flex; align-items: center; gap: 2px; }
 .pw-pv-nav .ibtn { width: 32px; height: 32px; font-size: 16px; }
@@ -176,7 +182,7 @@ html.pw-resizing, html.pw-resizing * { cursor: col-resize !important; user-selec
 }
 .pw-grid {
   --gx: 18px; --gy: 22px;
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--gy) var(--gx);
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--gy) var(--gx);
 }
 .pw-grid-empty { margin: 0; padding: 60px 0; text-align: center; color: var(--text-3); font-size: 14px; }
 
@@ -323,10 +329,10 @@ html.pw-dragging, html.pw-dragging * { cursor: grabbing !important; }
 
 /* ---------- 좁은 화면: 1단 ---------- */
 @media (max-width: 1100px) {
-  .pw-work { grid-template-columns: var(--pw-side-w, 320px) minmax(0, 1fr); }
+  .pw-work, .pw-work.has-side-w { grid-template-columns: var(--pw-side-w, 320px) minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
-  .pw-work { grid-template-columns: minmax(0, 1fr); }
+  .pw-work, .pw-work.has-side-w { grid-template-columns: minmax(0, 1fr); }
   .pw-side { position: static; height: auto; min-height: 0; }
   .pw-resize { display: none; }
   .pw-files { max-height: 220px; }
