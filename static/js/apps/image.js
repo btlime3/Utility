@@ -1,6 +1,7 @@
 /* ==========================================================
-   이미지 편집 — 한 화면에서 자르기 · 합치기 · 텍스트 · 펜 · 도형,
-   저장할 때 용량 줄이기와 형식 변환(PNG · JPG · WebP · ICO · BMP)
+   이미지 편집 — 한 화면에서 자르기 · 합치기 · 텍스트 · 펜 · 도형 · 모자이크.
+   넣은 요소는 레이어 목록으로 보고 고치며, 저장할 때는 하나로 합친 최종 이미지만 만듭니다.
+   용량 줄이기(해상도 유지)와 형식 변환(PNG · JPG · WebP · ICO · BMP)
    ========================================================== */
 (() => {
   'use strict';
@@ -14,6 +15,8 @@
     'align-center': '<path d="M17 12H7"/><path d="M19 18H5"/><path d="M21 6H3"/>',
     'align-right': '<path d="M21 12H9"/><path d="M21 18H7"/><path d="M21 6H3"/>',
     'image-plus': '<path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/>',
+    'eye-off': '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+    shrink: '<path d="m15 15 6 6"/><path d="m15 9 6-6"/><path d="M21 16v5h-5"/><path d="M21 8V3h-5"/><path d="M3 16v5h5"/><path d="m3 21 6-6"/><path d="M3 8V3h5"/><path d="M9 9 3 3"/>',
     mosaic: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/><path d="M3.5 3.5h5.5v5.5H3.5z" fill="currentColor"/><path d="M9 9h6v6H9z" fill="currentColor"/><path d="M15 3.5h5.5V9H15z" fill="currentColor"/><path d="M3.5 15H9v5.5H3.5z" fill="currentColor"/><path d="M15 15h5.5v5.5H15z" fill="currentColor"/>',
   });
 
@@ -30,8 +33,8 @@
   const MAX_PIXELS = 120e6;        // 캔버스 최대 픽셀 수
   const MAX_CSS = 24000;           // 확대 시 화면 표시 최대 크기(px)
   const M = 14;                    // 레이어 여백(px): 가장자리 손잡이도 잡을 수 있게 이미지보다 조금 넓게
-  const TOOLS = ['select', 'crop', 'text', 'pen', 'shape', 'mosaic', 'merge'];
-  const KEYS = { v: 'select', c: 'crop', t: 'text', p: 'pen', u: 'shape', b: 'mosaic', m: 'merge' };
+  const TOOLS = ['select', 'crop', 'text', 'pen', 'shape', 'mosaic', 'merge', 'compress'];
+  const KEYS = { v: 'select', c: 'crop', t: 'text', p: 'pen', u: 'shape', b: 'mosaic', m: 'merge', r: 'compress' };
   const SHAPES = ['rect', 'ellipse', 'arrow', 'line'];
 
   /* ---------- 요소 ---------- */
@@ -44,6 +47,7 @@
   const ui = {
     font: $('#st-font'), size: $('#st-size'), color: $('#st-color'), width: $('#st-width'), widthVal: $('#st-width-val'),
     hl: $('#st-hl'), bold: $('#st-bold'), bg: $('#st-bg'), fill: $('#st-fill'),
+    opacity: $('#st-opacity'), opacityVal: $('#st-opacity-val'),
   };
   const mctx = document.createElement('canvas').getContext('2d'); // 글자 폭 측정용
 
@@ -63,15 +67,17 @@
   let lr = 1;                // 레이어 캔버스 해상도 배수
   let pendingSave = false;
   let stTouched = false;
-  const st = { color: '#e5484d', width: 6, hl: false, font: 'sans', size: 48, bold: true, bg: 'none', align: 'left', fill: false };
+  const st = { color: '#e5484d', width: 6, hl: false, font: 'sans', size: 48, bold: true, bg: 'none', align: 'left', fill: false, opacity: 100 };
   const merge = { dir: 'h', cols: 2, size: 'max', align: 0.5, gap: 0, pad: 0, bg: '#ffffff' };
   // 모자이크(가리기) 마지막 설정 — 다음 영역에 그대로 사용
-  const mz = { mode: 'pixel', shape: 'rect', strength: 35, opacity: 100, tint: '#18181b' };
+  const mz = { mode: 'pixel', shape: 'rect', strength: 20, tint: '#18181b' };
 
   const makeCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
   const imgW = () => cur.base.width;
   const imgH = () => cur.base.height;
   const selected = () => (cur && cur.objects.find((o) => o.id === selectedId)) || null;
+  // 캔버스를 보여 주는 도구인지 (합치기 · 용량 줄이기는 별도 화면)
+  const onCanvas = () => tool !== 'merge' && tool !== 'compress';
   const clone = (v) => JSON.parse(JSON.stringify(v));
 
   // 캔버스 filter(blur) 지원 여부 — 없으면 축소·확대 방식으로 흐림
@@ -88,8 +94,12 @@
     } catch { return false; }
   })();
 
-  function newDoc(base, { name = 'image.png', type = 'image/png', size = null } = {}) {
-    const d = { id: ++uid, name, base, objects: [], undo: [], redo: [], origType: type, origSize: size, include: true, version: 0 };
+  // file: 원본 파일 (용량 줄이기에서 메타데이터만 빼거나 원본을 그대로 둘 때 사용), scaled: 너무 커서 줄여서 열었는지
+  function newDoc(base, { name = 'image.png', type = 'image/png', size = null, file = null, scaled = false } = {}) {
+    const d = {
+      id: ++uid, name, base, origBase: base, file, scaled, objects: [], undo: [], redo: [],
+      origType: type, origSize: size, include: true, version: 0, cp: null,
+    };
     d.thumb = makeCanvas(1, 1);
     updateThumb(d);
     return d;
@@ -114,10 +124,11 @@
         const img = await U.loadImage(f);
         let w = img.naturalWidth || 1024, h = img.naturalHeight || 1024;
         const s = Math.min(1, MAX_SIDE / w, MAX_SIDE / h, Math.sqrt(MAX_PIXELS / (w * h)));
+        const scaled = s < 1;
         if (s < 1) { w = Math.round(w * s); h = Math.round(h * s); U.toast(`${f.name}: 너무 커서 ${w}×${h}로 줄여서 열었습니다`); }
         const c = makeCanvas(w, h);
         c.getContext('2d').drawImage(img, 0, 0, w, h);
-        added.push(newDoc(c, { name: f.name || 'image.png', type: f.type, size: f.size }));
+        added.push(newDoc(c, { name: f.name || 'image.png', type: f.type, size: f.size, file: f, scaled }));
       } catch {
         U.toast(`${f.name || '이미지'}: 열 수 없는 이미지입니다`, 'error');
       }
@@ -133,6 +144,7 @@
     const first = editorEl.hidden;
     if (first) { startEl.hidden = true; editorEl.hidden = false; }
     if (tool === 'merge' && !first) { renderTray(); renderMerge(); }
+    else if (tool === 'compress' && !first) { renderTray(); runCompress(); }
     else switchDoc(added[0]);
     if (first) setTool(tool, { force: true });
     if (pendingSave) { pendingSave = false; openSave(); }
@@ -197,7 +209,7 @@
   }
 
   function layout() {
-    if (!cur || tool === 'merge') return;
+    if (!cur || !onCanvas()) return;
     const w = imgW(), h = imgH();
     if (zoom.fit) {
       const aw = Math.max(80, wrap.clientWidth - 34), ah = Math.max(120, wrap.clientHeight - 34);
@@ -229,7 +241,7 @@
 
   // 확대 · 축소 (화면 가운데 기준 유지)
   function setZoom(nk) {
-    if (!cur || tool === 'merge') return;
+    if (!cur || !onCanvas()) return;
     const cx = (wrap.scrollLeft + wrap.clientWidth / 2) / k, cy = (wrap.scrollTop + wrap.clientHeight / 2) / k;
     zoom = { fit: false, k: clamp(nk, 0.02, 16) };
     layout();
@@ -242,7 +254,7 @@
   $('#zoom-label').addEventListener('click', () => setZoom(1));
   $('#zoom-fit').addEventListener('click', () => { zoom = { fit: true, k: 1 }; layout(); });
   wrap.addEventListener('wheel', (e) => {
-    if (!(e.ctrlKey || e.metaKey) || !cur || tool === 'merge') return;
+    if (!(e.ctrlKey || e.metaKey) || !cur || !onCanvas()) return;
     e.preventDefault();
     setZoom(k * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
   }, { passive: false });
@@ -304,30 +316,19 @@
       }
       case 'line':
       case 'arrow': {
+        g.globalAlpha = opacityOf(o);
         g.strokeStyle = g.fillStyle = o.color;
         g.lineWidth = o.width;
-        let { x1, y1, x2, y2 } = o;
-        if (o.type === 'arrow') {
-          const ang = Math.atan2(y2 - y1, x2 - x1);
-          const head = Math.min(Math.hypot(x2 - x1, y2 - y1), Math.max(14, o.width * 3.5));
-          const sp = Math.PI / 7;
-          g.beginPath();
-          g.moveTo(x2, y2);
-          g.lineTo(x2 - head * Math.cos(ang - sp), y2 - head * Math.sin(ang - sp));
-          g.lineTo(x2 - head * Math.cos(ang + sp), y2 - head * Math.sin(ang + sp));
-          g.closePath();
-          g.fill();
-          x2 -= Math.cos(ang) * head * 0.7;   // 선은 화살촉 안쪽까지만
-          y2 -= Math.sin(ang) * head * 0.7;
-        }
+        if (o.type === 'arrow') { arrowPath(g, o); g.fill(); break; }
         g.beginPath();
-        g.moveTo(x1, y1);
-        g.lineTo(x2, y2);
+        g.moveTo(o.x1, o.y1);
+        g.lineTo(o.x2, o.y2);
         g.stroke();
         break;
       }
       case 'rect':
       case 'ellipse': {
+        g.globalAlpha = opacityOf(o);
         const b = normRect(o);
         g.beginPath();
         if (o.type === 'rect') g.rect(b.x, b.y, b.w, b.h);
@@ -361,9 +362,29 @@
     }
     g.restore();
   }
-  /** 문서의 개체를 순서대로 그리기. q: 화면 px / 이미지 px (모자이크 계산 해상도) */
+  const opacityOf = (o) => clamp(o.opacity ?? 100, 0, 100) / 100;
+  /** 화살표: 몸통과 화살촉을 한 경로로 (반투명일 때 겹친 부분이 진해지지 않게) */
+  function arrowPath(g, o) {
+    const { x1, y1, x2, y2 } = o;
+    const len = Math.hypot(x2 - x1, y2 - y1), ang = Math.atan2(y2 - y1, x2 - x1);
+    const ca = Math.cos(ang), sa = Math.sin(ang), nx = -sa, ny = ca;
+    const head = Math.min(len, Math.max(14, o.width * 3.5)), sp = Math.PI / 7;
+    const back = head * Math.cos(sp), half = head * Math.sin(sp), r = o.width / 2;
+    const bx = x2 - ca * back, by = y2 - sa * back;   // 화살촉 밑변 가운데
+    g.beginPath();
+    g.moveTo(x1 + nx * r, y1 + ny * r);
+    g.lineTo(bx + nx * r, by + ny * r);
+    g.lineTo(bx + nx * half, by + ny * half);
+    g.lineTo(x2, y2);
+    g.lineTo(bx - nx * half, by - ny * half);
+    g.lineTo(bx - nx * r, by - ny * r);
+    g.lineTo(x1 - nx * r, y1 - ny * r);
+    g.arc(x1, y1, r, ang - Math.PI / 2, ang + Math.PI / 2, true);   // 시작점은 둥글게
+    g.closePath();
+  }
+  /** 문서의 개체를 순서대로 그리기 (숨긴 레이어는 건너뜀). q: 화면 px / 이미지 px (모자이크 계산 해상도) */
   function drawObjects(g, d, { skipId = null, q = 1 } = {}) {
-    d.objects.forEach((o, i) => { if (o.id !== skipId) drawObj(g, o, d, i, q); });
+    d.objects.forEach((o, i) => { if (o.id !== skipId && !o.hidden) drawObj(g, o, d, i, q); });
   }
 
   /* ---------- 모자이크 · 흐림 · 채우기 (가리기 영역) ----------
@@ -386,7 +407,7 @@
     g.drawImage(d.base, x, y, w, h, 0, 0, cw, ch);
     if (idx > 0) {
       g.setTransform(cw / w, 0, 0, ch / h, (-x * cw) / w, (-y * ch) / h);
-      for (let i = 0; i < idx; i++) drawObj(g, d.objects[i], d, i, q);
+      for (let i = 0; i < idx; i++) if (!d.objects[i].hidden) drawObj(g, d.objects[i], d, i, q);
     }
     return c;
   }
@@ -461,7 +482,6 @@
     const R = normRect(o);
     if (R.w < 0.5 || R.h < 0.5) return;
     g.save();
-    g.globalAlpha = clamp(o.opacity, 0, 100) / 100;
     g.beginPath();
     if (o.shape === 'ellipse') g.ellipse(R.x + R.w / 2, R.y + R.h / 2, R.w / 2, R.h / 2, 0, 0, Math.PI * 2);
     else g.rect(R.x, R.y, R.w, R.h);
@@ -523,7 +543,7 @@
   const requestRender = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); };
 
   function render() {
-    if (!cur || tool === 'merge') return;
+    if (!cur || !onCanvas()) return;
     const s = k * lr;
     lctx.setTransform(1, 0, 0, 1, 0, 0);
     lctx.clearRect(0, 0, layer.width, layer.height);
@@ -536,6 +556,7 @@
     lctx.restore();
     if (tool === 'crop') drawCrop();
     else drawSelection();
+    renderLayers();
   }
 
   function handlesOf(o) {
@@ -587,6 +608,9 @@
   function changed() {
     cur.version++;
     syncButtons();
+    // 레이어 목록은 지금 하던 변경이 끝난 뒤(같은 작업 안의 수정까지 반영해서) 다시 그림
+    layKey = '';
+    queueMicrotask(() => renderLayers());
     clearTimeout(changeTimer);
     const d = cur;
     changeTimer = setTimeout(() => { updateThumb(d); updateInfo(); }, 150);
@@ -644,7 +668,7 @@
     const tol = 8 / k;
     for (let i = cur.objects.length - 1; i >= 0; i--) {
       const o = cur.objects[i];
-      if (filter(o) && hitObj(o, p, tol)) return o;
+      if (!o.hidden && filter(o) && hitObj(o, p, tol)) return o;
     }
     return null;
   }
@@ -741,13 +765,13 @@
       cur.objects.push(o);
       action = { kind: 'draw', obj: o, before };
     } else if (tool === 'shape') {
-      const o = { id: oid++, type: shapeKind, color: st.color, width: st.width, fill: st.fill, x1: p.x, y1: p.y, x2: p.x, y2: p.y };
+      const o = { id: oid++, type: shapeKind, color: st.color, width: st.width, fill: st.fill, opacity: st.opacity, x1: p.x, y1: p.y, x2: p.x, y2: p.y };
       cur.objects.push(o);
       action = { kind: 'shape', obj: o, before, committed: false };
     } else if (tool === 'mosaic') {
       selectedId = null;
       const o = {
-        id: oid++, type: 'mosaic', mode: mz.mode, shape: mz.shape, strength: mz.strength, opacity: mz.opacity, tint: mz.tint,
+        id: oid++, type: 'mosaic', mode: mz.mode, shape: mz.shape, strength: mz.strength, tint: mz.tint,
         ref: Math.min(imgW(), imgH()), x1: p.x, y1: p.y, x2: p.x, y2: p.y,
       };
       cur.objects.push(o);
@@ -960,23 +984,24 @@
   const PROPS = {
     text: ['font', 'size', 'color', 'bold', 'bg', 'align'],
     pen: ['color', 'width', 'hl'],
-    rect: ['color', 'width', 'fill'], ellipse: ['color', 'width', 'fill'],
-    arrow: ['color', 'width'], line: ['color', 'width'],
+    rect: ['color', 'width', 'fill', 'opacity'], ellipse: ['color', 'width', 'fill', 'opacity'],
+    arrow: ['color', 'width', 'opacity'], line: ['color', 'width', 'opacity'],
   };
   // 가리기 옵션: 채우기면 색, 아니면 강도
-  const mzKeys = (o) => ['mzmode', 'mzshape', o.mode === 'fill' ? 'mzcolor' : 'mzstrength', 'mzopacity'];
+  const mzKeys = (o) => ['mzmode', 'mzshape', o.mode === 'fill' ? 'mzcolor' : 'mzstrength'];
   const propsOf = (o) => (o.type === 'mosaic' ? mzKeys(o) : PROPS[o.type]);
   function refreshOpts() {
-    $('#opt-style').hidden = tool === 'crop' || tool === 'merge';
+    $('#opt-style').hidden = tool === 'crop' || !onCanvas();
     $('#opt-crop').hidden = tool !== 'crop';
     $('#opt-merge').hidden = tool !== 'merge';
+    $('#opt-compress').hidden = tool !== 'compress';
     const sel = selected();
     let keys = [];
     if (editing) keys = PROPS.text.slice();
     else if (tool === 'pen') keys = PROPS.pen.slice();
     else if (tool === 'text') keys = sel ? [...PROPS.text, 'actions'] : PROPS.text.slice();
     else if (tool === 'shape') {
-      keys = ['shape', 'color', 'width', 'fill'];
+      keys = ['shape', 'color', 'width', 'fill', 'opacity'];
       if (sel) keys = ['shape', ...PROPS[sel.type], 'actions'];
     } else if (tool === 'mosaic') keys = sel?.type === 'mosaic' ? [...mzKeys(sel), 'actions'] : mzKeys(mz);
     else if (tool === 'select') keys = sel ? [...propsOf(sel), 'actions'] : ['hint'];
@@ -993,14 +1018,16 @@
     ui.bold.setAttribute('aria-pressed', String(st.bold));
     ui.bg.value = st.bg;
     ui.fill.checked = st.fill;
+    ui.opacity.value = st.opacity;
+    ui.opacityVal.textContent = `${st.opacity}%`;
     $$('#st-align button').forEach((b) => b.classList.toggle('active', b.dataset.v === st.align));
     $$('#st-swatches button').forEach((b) => b.classList.toggle('active', b.dataset.c.toLowerCase() === st.color.toLowerCase()));
     $$('#shape-kind button').forEach((b) => b.classList.toggle('active', b.dataset.v === shapeKind));
   }
   // 선택한 개체의 속성을 옵션 막대에 반영
   function syncUiFrom(o) {
-    if (o.type === 'mosaic') { ['mode', 'shape', 'strength', 'opacity', 'tint'].forEach((key) => { mz[key] = o[key]; }); syncMzUi(); return; }
-    ['color', 'font', 'size', 'bold', 'bg', 'align', 'fill', 'hl'].forEach((key) => { if (key in o) st[key] = o[key]; });
+    if (o.type === 'mosaic') { ['mode', 'shape', 'strength', 'tint'].forEach((key) => { mz[key] = o[key]; }); syncMzUi(); return; }
+    ['color', 'font', 'size', 'bold', 'bg', 'align', 'fill', 'hl', 'opacity'].forEach((key) => { if (key in o) st[key] = o[key]; });
     if ('width' in o) st.width = o.width;
     syncUiFromSt();
   }
@@ -1012,6 +1039,7 @@
     hl: (o) => o.type === 'pen',
     size: (o) => o.type === 'text', bold: (o) => o.type === 'text', font: (o) => o.type === 'text',
     bg: (o) => o.type === 'text', align: (o) => o.type === 'text',
+    opacity: (o) => isShape(o),
   };
   // 옵션 변경 → 입력 중인 글자 / 선택한 개체에 바로 적용. final=true 면 되돌리기 기록 확정
   function setStyle(key, v, final = true) {
@@ -1039,20 +1067,20 @@
   ui.width.addEventListener('change', () => setStyle('width', Number(ui.width.value)));
   ui.hl.addEventListener('change', () => setStyle('hl', ui.hl.checked));
   ui.fill.addEventListener('change', () => setStyle('fill', ui.fill.checked));
+  ui.opacity.addEventListener('input', () => setStyle('opacity', Number(ui.opacity.value), false));
+  ui.opacity.addEventListener('change', () => setStyle('opacity', Number(ui.opacity.value)));
   ui.bg.addEventListener('change', () => setStyle('bg', ui.bg.value));
   ui.bold.addEventListener('click', () => setStyle('bold', !st.bold));
   $('#st-align').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) setStyle('align', b.dataset.v); });
   $('#st-swatches').addEventListener('click', (e) => { const b = e.target.closest('button[data-c]'); if (b) setStyle('color', b.dataset.c); });
   $$('#st-swatches button').forEach((b) => b.style.setProperty('--sw', b.dataset.c));
   /* ---------- 가리기(모자이크) 옵션 ---------- */
-  const mzUi = { strength: $('#mz-strength'), strengthVal: $('#mz-strength-val'), opacity: $('#mz-opacity'), opacityVal: $('#mz-opacity-val'), color: $('#mz-color') };
+  const mzUi = { strength: $('#mz-strength'), strengthVal: $('#mz-strength-val'), color: $('#mz-color') };
   function syncMzUi() {
     $$('#mz-mode button').forEach((b) => b.classList.toggle('active', b.dataset.v === mz.mode));
     $$('#mz-shape button').forEach((b) => b.classList.toggle('active', b.dataset.v === mz.shape));
     mzUi.strength.value = mz.strength;
     mzUi.strengthVal.textContent = mz.strength;
-    mzUi.opacity.value = mz.opacity;
-    mzUi.opacityVal.textContent = `${mz.opacity}%`;
     mzUi.color.value = mz.tint;
     $$('#mz-swatches button').forEach((b) => b.classList.toggle('active', b.dataset.c.toLowerCase() === mz.tint.toLowerCase()));
   }
@@ -1073,8 +1101,6 @@
   $('#mz-shape').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (b) setMz('shape', b.dataset.v); });
   mzUi.strength.addEventListener('input', () => setMz('strength', Number(mzUi.strength.value), false));
   mzUi.strength.addEventListener('change', () => setMz('strength', Number(mzUi.strength.value)));
-  mzUi.opacity.addEventListener('input', () => setMz('opacity', Number(mzUi.opacity.value), false));
-  mzUi.opacity.addEventListener('change', () => setMz('opacity', Number(mzUi.opacity.value)));
   mzUi.color.addEventListener('input', () => setMz('tint', mzUi.color.value, false));
   mzUi.color.addEventListener('change', () => setMz('tint', mzUi.color.value));
   $('#mz-swatches').addEventListener('click', (e) => { const b = e.target.closest('button[data-c]'); if (b) setMz('tint', b.dataset.c); });
@@ -1085,6 +1111,135 @@
     if (!b) return;
     shapeKind = b.dataset.v;
     syncUiFromSt();
+  });
+
+  /* =========================================================
+     레이어 목록 — 위에 있을수록 앞 (포토샵처럼)
+     ========================================================= */
+  const layList = $('#lay-list'), layEmpty = $('#lay-empty'), layCount = $('#lay-count'), layBg = $('#lay-bg');
+  const LAYER_ICON = { text: 'type', pen: 'pen', rect: 'square', ellipse: 'circle', arrow: 'move-up-right', line: 'line', mosaic: 'mosaic' };
+  const SHAPE_NAME = { rect: '사각형', ellipse: '원', arrow: '화살표', line: '직선' };
+  const MZ_NAME = { pixel: '모자이크', blur: '흐림', fill: '가리기' };
+  const safeColor = (c) => (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : null);
+  function layerName(o) {
+    if (o.type === 'text') return o.text.split('\n').find((l) => l.trim())?.trim() || '텍스트';
+    if (o.type === 'pen') return o.hl ? '형광펜' : '펜';
+    if (o.type === 'mosaic') return MZ_NAME[o.mode] || '모자이크';
+    return SHAPE_NAME[o.type] || '도형';
+  }
+  const layerColor = (o) => safeColor(o.type === 'mosaic' ? (o.mode === 'fill' ? o.tint : null) : o.color);
+
+  let layKey = '';
+  function renderLayers(force = false) {
+    if (!cur) return;
+    const key = `${cur.id}|${cur.version}|${selectedId}|${editing ? editing.id ?? 'new' : ''}`;
+    if (!force && key === layKey) return;
+    layKey = key;
+    const objs = cur.objects;
+    layCount.textContent = objs.length ? String(objs.length) : '';
+    layEmpty.hidden = objs.length > 0;
+    let html = '';
+    for (let i = objs.length - 1; i >= 0; i--) {
+      const o = objs[i], c = layerColor(o), name = U.escapeHtml(layerName(o));
+      const eye = o.hidden ? '보이기' : '숨기기';
+      html += `<li class="lay-item${o.id === selectedId ? ' active' : ''}${o.hidden ? ' is-hidden' : ''}" data-idx="${i}" data-id="${o.id}" draggable="true" title="${name} · 누르면 선택, 끌어서 순서 바꾸기">
+        <button type="button" class="lay-eye" data-act="eye" aria-label="${eye}" title="${eye}"><span data-icon="${o.hidden ? 'eye-off' : 'eye'}"></span></button>
+        <span class="lay-ico${c ? '' : ' plain'}"${c ? ` style="--lc:${c}"` : ''} data-icon="${LAYER_ICON[o.type] || 'square'}"></span>
+        <span class="lay-name">${name}</span>
+        <button type="button" class="lay-del" data-act="del" aria-label="삭제" title="삭제"><span data-icon="trash"></span></button>
+      </li>`;
+    }
+    layList.innerHTML = html;
+    U.hydrateIcons(layList);
+    layBg.classList.toggle('active', selectedId === null && !editing);
+    // 원본 이미지 작은 그림
+    const tb = $('#lay-bg-thumb');
+    let tc = tb.firstChild;
+    if (!tc) { tc = makeCanvas(1, 1); tb.appendChild(tc); }
+    const dpr = window.devicePixelRatio || 1, S = Math.round(28 * dpr);
+    const sc = Math.min(S / cur.base.width, S / cur.base.height);
+    tc.width = Math.max(1, Math.round(cur.base.width * sc));
+    tc.height = Math.max(1, Math.round(cur.base.height * sc));
+    const tg = tc.getContext('2d');
+    tg.imageSmoothingQuality = 'high';
+    tg.drawImage(cur.base, 0, 0, tc.width, tc.height);
+    tc.style.width = `${tc.width / dpr}px`;
+    tc.style.height = `${tc.height / dpr}px`;
+  }
+
+  /** 레이어 목록에서 고른 개체 선택 — 지금 도구로 고칠 수 없는 개체면 선택 도구로 바꿈 */
+  function selectObject(id) {
+    if (editing) commitText();
+    finishAction();
+    let o = cur.objects.find((x) => x.id === id);
+    if (!o) return;
+    const fits = tool === 'select' || (tool === 'text' && o.type === 'text') || (tool === 'shape' && isShape(o)) || (tool === 'mosaic' && o.type === 'mosaic');
+    if (!fits) setTool('select');
+    o = cur.objects.find((x) => x.id === id);
+    if (!o) return;
+    selectedId = o.id;
+    syncUiFrom(o);
+    refreshOpts();
+    render();
+    revealObject(o);
+  }
+  // 확대해서 보고 있을 때 고른 개체가 화면 밖이면 그쪽으로 이동
+  function revealObject(o) {
+    const b = bbox(o);
+    const sr = stage.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+    const cx = sr.left - wr.left + wrap.scrollLeft + (b.x + b.w / 2) * k;
+    const cy = sr.top - wr.top + wrap.scrollTop + (b.y + b.h / 2) * k;
+    const { scrollLeft: x0, scrollTop: y0, clientWidth: vw, clientHeight: vh } = wrap;
+    if (cx < x0 || cx > x0 + vw || cy < y0 || cy > y0 + vh) {
+      wrap.scrollLeft = cx - vw / 2;
+      wrap.scrollTop = cy - vh / 2;
+    }
+  }
+  function toggleHidden(id) {
+    if (editing) commitText();
+    const o = cur.objects.find((x) => x.id === id);
+    if (!o) return;
+    const before = snap();
+    o.hidden = !o.hidden;
+    commit(before);
+    render();
+  }
+
+  layList.addEventListener('click', (e) => {
+    const it = e.target.closest('.lay-item');
+    if (!it || !cur) return;
+    const id = Number(it.dataset.id);
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'eye') toggleHidden(id);
+    else if (act === 'del') {
+      if (editing) commitText();
+      selectedId = id;
+      deleteSelected();
+    } else selectObject(id);
+  });
+  layList.addEventListener('dblclick', (e) => {
+    const it = e.target.closest('.lay-item');
+    if (!it || !cur || e.target.closest('[data-act]')) return;
+    const o = cur.objects.find((x) => x.id === Number(it.dataset.id));
+    if (o?.type === 'text' && !o.hidden) {
+      if (tool !== 'select' && tool !== 'text') setTool('text');
+      startEdit(o);
+    }
+  });
+  U.sortable(layList, (from, to) => {
+    if (!cur) return;
+    if (editing) commitText();
+    const before = snap();
+    U.moveItem(cur.objects, from, to);
+    commit(before);
+    render();
+  });
+  layBg.addEventListener('click', () => {
+    if (!cur) return;
+    if (editing) commitText();
+    selectedId = null;
+    refreshOpts();
+    render();
   });
 
   /* =========================================================
@@ -1099,18 +1254,23 @@
     tool = t;
     $$('#img-tools [data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === t));
     const sel = selected();
-    if (t === 'pen' || t === 'crop' || t === 'merge') selectedId = null;
+    if (t === 'pen' || t === 'crop' || !onCanvas()) selectedId = null;
     else if (t === 'text' && sel?.type !== 'text') selectedId = null;
     else if (t === 'shape' && !isShape(sel)) selectedId = null;
     else if (t === 'mosaic' && sel?.type !== 'mosaic') selectedId = null;
     editorEl.classList.toggle('is-merge', t === 'merge');
-    stage.hidden = t === 'merge';
+    editorEl.classList.toggle('is-compress', t === 'compress');
+    stage.hidden = !onCanvas();
     mergeBox.hidden = t !== 'merge';
-    $('#zoom-in').disabled = $('#zoom-out').disabled = $('#zoom-fit').disabled = t === 'merge';
+    cpBox.hidden = t !== 'compress';
+    if (t !== 'compress') cpRun++;   // 진행 중인 용량 줄이기 중단
+    $('#zoom-in').disabled = $('#zoom-out').disabled = $('#zoom-fit').disabled = !onCanvas();
     if (cur) {
       if (t === 'crop') resetCrop();
       refreshOpts();
-      if (t === 'merge') renderMerge(); else layout();
+      if (t === 'merge') renderMerge();
+      else if (t === 'compress') runCompress();
+      else layout();
       renderTray();
     }
     layer.style.cursor = t === 'select' ? 'default' : t === 'text' ? 'text' : 'crosshair';
@@ -1402,6 +1562,7 @@
     if (d === cur) switchDoc(docs[Math.min(i, docs.length - 1)]);
     else renderTray();
     if (tool === 'merge') renderMerge();
+    if (tool === 'compress') renderCompress();
   }
 
   /* =========================================================
@@ -1762,12 +1923,10 @@
       <div class="sv-est" id="sv-est" aria-live="polite"></div>
       <p class="hint">다시 저장한 이미지에는 사진의 EXIF 정보(촬영 기기 · 위치 등)가 들어가지 않습니다.</p>
       <div class="sv-actions">
-        <span class="hint sv-copy-hint" id="sv-copy-hint" hidden>복사는 PNG로 됩니다</span>
-        <button type="button" class="btn" id="sv-copy" title="지정한 크기로 클립보드에 복사"><span data-icon="copy"></span>복사</button>
         ${docs.length > 1 ? `<button type="button" class="btn" id="sv-zip"><span data-icon="images"></span>모든 이미지 저장 (ZIP · ${docs.length}장)</button>` : ''}
         <button type="button" class="btn btn-primary" id="sv-go"><span data-icon="download"></span>저장</button>
       </div>`;
-    const m = U.modal({ title: `저장 · ${d.name}`, body, width: 560 });
+    const m = U.modal({ title: `저장 · ${d.name}`, body, width: 640 });
     const q = (sel) => body.querySelector(sel);
     const el = {
       fmt: q('#sv-fmt'), q: q('#sv-q'), qVal: q('#sv-q-val'), size: q('#sv-size'), sizeVal: q('#sv-size-val'),
@@ -1797,7 +1956,6 @@
       show('bg', !f.alpha);
       el.sizeVal.hidden = el.size.value === 'orig';
       el.ext.textContent = `.${f.ext}`;
-      q('#sv-copy-hint').hidden = f.id === 'png';
     }
     el.size.addEventListener('change', () => {
       el.sizeVal.value = el.size.value === 'width' ? (save.width || Math.round(src.width / 2)) : save.pct;
@@ -1866,11 +2024,6 @@
       m.close();
       U.toast(r.missed ? `저장했습니다 (${U.fmtBytes(r.blob.size)} · 목표 용량보다 큽니다)` : `저장했습니다 · ${U.fmtBytes(r.blob.size)}`, r.missed ? 'info' : 'ok');
     }));
-    q('#sv-copy').addEventListener('click', () => {
-      const o = opts();
-      const { w, h } = FMT[save.fmt].id === 'ico' ? { w: src.width, h: src.height } : outSize(src.width, src.height, o);
-      copyPng(() => resized(src, w, h), `${w} × ${h}px PNG로 복사했습니다`);
-    });
     q('#sv-zip')?.addEventListener('click', (e) => U.busy(e.currentTarget, async () => {
       if (!window.JSZip) U.fail('ZIP 라이브러리를 불러오지 못했습니다');
       const o = opts();
@@ -1897,6 +2050,819 @@
     estimate();
   }
   $('#img-save').addEventListener('click', openSave);
+
+  /* =========================================================
+     용량 줄이기 — 해상도는 그대로 두고 파일만 작게
+     · 자동: 눈으로 구분하기 어려운 수준(PSNR 40dB 이상)까지만 압축
+     · 무손실: 픽셀이 하나도 바뀌지 않는 방법만 (메타데이터 빼기, PNG 다시 압축, WebP 무손실)
+     · 목표 용량: 품질(PNG 는 색 수)을 낮춰 정한 용량 이하로
+     결과가 원본보다 크면 원본을 그대로 둡니다.
+     ========================================================= */
+  const CP_PSNR = 40;
+  const cpBox = $('#cp-box'), cpList = $('#cp-list');
+  const cp = { mode: 'auto', fmt: 'same', target: 0 };
+  let cpRun = 0;
+  const STALE = Symbol('stale');
+  const FMT_LABEL = { jpg: 'JPG', png: 'PNG', webp: 'WebP', gif: 'GIF', bmp: 'BMP', ico: 'ICO', avif: 'AVIF', svg: 'SVG' };
+  const origFmtOf = (d) => MIME_TO_FMT[d.origType] || (d.origType === 'image/gif' ? 'gif' : d.origType === 'image/svg+xml' ? 'svg' : null);
+  // 원본 파일을 그대로 쓸 수 있는 상태인지 (편집 · 축소 없음)
+  const pristine = (d) => !!d.file && !d.scaled && d.base === d.origBase && !d.objects.some((o) => !o.hidden);
+  function sameFmt(d) {
+    const f = origFmtOf(d);
+    if (f === 'jpg') return 'jpg';
+    if (f === 'webp' && supported.webp) return 'webp';
+    return 'png';
+  }
+
+  /* ---------- 픽셀 ---------- */
+  const pixelsOf = (c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  async function decodePixels(blob, w, h) {
+    const bmp = await createImageBitmap(blob);
+    try {
+      if (bmp.width !== w || bmp.height !== h) return null;
+      const c = makeCanvas(w, h), g = c.getContext('2d');
+      g.drawImage(bmp, 0, 0);
+      return g.getImageData(0, 0, w, h).data;
+    } finally { bmp.close?.(); }
+  }
+  /** 두 RGBA 픽셀 배열의 PSNR(dB). 투명도가 있으면 투명도를 곱한 색 + 투명도로 비교 */
+  function psnr(a, b, opaque) {
+    if (!b || a.length !== b.length) return 0;
+    let se = 0, n;
+    if (opaque) {
+      for (let i = 0; i < a.length; i += 4) {
+        const dr = a[i] - b[i], dg = a[i + 1] - b[i + 1], db = a[i + 2] - b[i + 2];
+        se += dr * dr + dg * dg + db * db;
+      }
+      n = (a.length / 4) * 3;
+    } else {
+      for (let i = 0; i < a.length; i += 4) {
+        const aa = a[i + 3], ab = b[i + 3];
+        const dr = (a[i] * aa - b[i] * ab) / 255, dg = (a[i + 1] * aa - b[i + 1] * ab) / 255, db = (a[i + 2] * aa - b[i + 2] * ab) / 255, da = aa - ab;
+        se += dr * dr + dg * dg + db * db + da * da;
+      }
+      n = a.length;
+    }
+    return se ? 10 * Math.log10((255 * 255 * n) / se) : Infinity;
+  }
+  const samePixels = (a, b) => {
+    if (!b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  };
+  /** 불투명한지 · 회색조인지 · 256색 이하인지(색 → 번호) */
+  function analyze(px) {
+    const u32 = new Uint32Array(px.buffer, px.byteOffset, px.length >> 2);
+    let opaque = true, gray = true, map = new Map(), prev = -1;
+    for (let i = 0; i < u32.length; i++) {
+      const v = u32[i];
+      if (v === prev) continue;
+      prev = v;
+      if (opaque && (v >>> 24) !== 255) opaque = false;
+      if (gray) { const r = v & 255; if (r !== ((v >>> 8) & 255) || r !== ((v >>> 16) & 255)) gray = false; }
+      if (map && !map.has(v)) { if (map.size >= 256) map = null; else map.set(v, map.size); }
+      if (!opaque && !gray && !map) break;
+    }
+    return { opaque, gray, colors: map };
+  }
+
+  /* ---------- PNG 직접 만들기 (색 수 · 회색조 · 투명도에 맞는 가장 작은 형태 + 줄마다 가장 좋은 필터) ---------- */
+  const CRC = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let j = 0; j < 8; j++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+    return t;
+  })();
+  function crc32(u8, a, b) { let c = 0xffffffff; for (let i = a; i < b; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+  function pngChunk(type, data) {
+    const out = new Uint8Array(12 + data.length), dv = new DataView(out.buffer);
+    dv.setUint32(0, data.length);
+    for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8);
+    dv.setUint32(8 + data.length, crc32(out, 4, 8 + data.length));
+    return out;
+  }
+  const canDeflate = typeof CompressionStream === 'function';
+  async function zlib(u8) {
+    const s = new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate'));
+    return new Uint8Array(await new Response(s).arrayBuffer());
+  }
+  /**
+   * RGBA 픽셀 → PNG Blob.
+   * pal: { colors: ABGR Uint32Array, idx: 픽셀별 번호 } — 없으면 256색 이하는 팔레트, 아니면 회색조 · RGB(A) 중 가장 작은 형태
+   */
+  async function encodePng(px, w, h, info, pal = null, alive = () => true) {
+    const u32 = new Uint32Array(px.buffer, px.byteOffset, px.length >> 2);
+    let colorType, depth = 8, raw, plte = null, trns = null;
+    if (!pal && info.colors && !(info.gray && info.colors.size > 16)) {
+      const idx = new Uint8Array(u32.length);
+      let prev = -1, pi = 0;
+      for (let i = 0; i < u32.length; i++) { const v = u32[i]; if (v !== prev) { prev = v; pi = info.colors.get(v); } idx[i] = pi; }
+      pal = { colors: Uint32Array.from(info.colors.keys()), idx };
+    }
+    if (pal) {
+      // 투명한 색을 앞쪽으로 (tRNS 를 짧게)
+      const n = pal.colors.length;
+      const order = [...Array(n).keys()].sort((a, b) => (pal.colors[a] >>> 24) - (pal.colors[b] >>> 24));
+      const remap = new Uint8Array(n), ta = new Uint8Array(n);
+      plte = new Uint8Array(n * 3);
+      let nt = 0;
+      order.forEach((old, i) => {
+        const v = pal.colors[old];
+        remap[old] = i;
+        plte[i * 3] = v & 255; plte[i * 3 + 1] = (v >>> 8) & 255; plte[i * 3 + 2] = (v >>> 16) & 255;
+        ta[i] = v >>> 24;
+        if (ta[i] !== 255) nt = i + 1;
+      });
+      if (nt) trns = ta.slice(0, nt);
+      colorType = 3;
+      depth = n <= 2 ? 1 : n <= 4 ? 2 : n <= 16 ? 4 : 8;
+      const per = 8 / depth, stride = Math.ceil(w / per);
+      raw = new Uint8Array((stride + 1) * h);
+      for (let y = 0; y < h; y++) {
+        const off = y * (stride + 1) + 1, row = y * w;
+        if (depth === 8) for (let x = 0; x < w; x++) raw[off + x] = remap[pal.idx[row + x]];
+        else for (let x = 0; x < w; x++) raw[off + ((x / per) | 0)] |= remap[pal.idx[row + x]] << (8 - depth * ((x % per) + 1));
+        if ((y & 255) === 255) { await U.tick(); if (!alive()) throw STALE; }
+      }
+    } else {
+      const gray = info.gray, bpp = gray ? (info.opaque ? 1 : 2) : (info.opaque ? 3 : 4);
+      colorType = gray ? (info.opaque ? 0 : 4) : (info.opaque ? 2 : 6);
+      const stride = w * bpp;
+      raw = new Uint8Array((stride + 1) * h);
+      let line = new Uint8Array(stride), prev = new Uint8Array(stride);
+      const f = [0, 1, 2, 3, 4].map(() => new Uint8Array(stride));
+      const [f0, f1, f2, f3, f4] = f;
+      for (let y = 0; y < h; y++) {
+        let j = 0;
+        for (let x = 0, i = y * w * 4; x < w; x++, i += 4) {
+          if (gray) { line[j++] = px[i]; if (!info.opaque) line[j++] = px[i + 3]; }
+          else { line[j++] = px[i]; line[j++] = px[i + 1]; line[j++] = px[i + 2]; if (!info.opaque) line[j++] = px[i + 3]; }
+        }
+        let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0;
+        for (let i = 0; i < stride; i++) {
+          const x = line[i], a = i >= bpp ? line[i - bpp] : 0, b = prev[i], c = i >= bpp ? prev[i - bpp] : 0;
+          const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+          const v1 = (x - a) & 255, v2 = (x - b) & 255, v3 = (x - ((a + b) >> 1)) & 255;
+          const v4 = (x - (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+          f0[i] = x; f1[i] = v1; f2[i] = v2; f3[i] = v3; f4[i] = v4;
+          s0 += x < 128 ? x : 256 - x; s1 += v1 < 128 ? v1 : 256 - v1; s2 += v2 < 128 ? v2 : 256 - v2;
+          s3 += v3 < 128 ? v3 : 256 - v3; s4 += v4 < 128 ? v4 : 256 - v4;
+        }
+        const sums = [s0, s1, s2, s3, s4];
+        let best = 0;
+        for (let t = 1; t < 5; t++) if (sums[t] < sums[best]) best = t;
+        const off = y * (stride + 1);
+        raw[off] = best;
+        raw.set(f[best], off + 1);
+        [line, prev] = [prev, line];
+        if ((y & 63) === 63) { await U.tick(); if (!alive()) throw STALE; }
+      }
+    }
+    const ihdr = new Uint8Array(13), dv = new DataView(ihdr.buffer);
+    dv.setUint32(0, w); dv.setUint32(4, h);
+    ihdr[8] = depth; ihdr[9] = colorType;
+    const idat = await zlib(raw);
+    if (!alive()) throw STALE;
+    const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr)];
+    if (plte) parts.push(pngChunk('PLTE', plte));
+    if (trns) parts.push(pngChunk('tRNS', trns));
+    parts.push(pngChunk('IDAT', idat), pngChunk('IEND', new Uint8Array(0)));
+    return new Blob(parts, { type: 'image/png' });
+  }
+
+  /* ---------- 색 줄이기 (median cut + k-means 다듬기) → PNG 팔레트 ---------- */
+  function quantize(px, maxColors) {
+    const u32 = new Uint32Array(px.buffer, px.byteOffset, px.length >> 2);
+    // 1) 색 모으기: 서로 다른 색이 아주 많으면 RGB 5비트 · 투명도 3비트 칸으로 묶음
+    let exact = new Map(), prev = -1, run = null;
+    for (let i = 0; i < u32.length; i++) {
+      const v = u32[i];
+      if (v === prev) { run.n++; continue; }
+      prev = v;
+      run = exact.get(v);
+      if (run) run.n++;
+      else {
+        if (exact.size >= 120000) { exact = null; break; }
+        run = { n: 1 };
+        exact.set(v, run);
+      }
+    }
+    const keyOf = exact ? (v) => v
+      : (v) => ((v & 0xf8) << 10) | (((v >>> 8) & 0xf8) << 5) | ((v >>> 16) & 0xf8) | (v >>> 29);
+    const list = [], idOf = new Map();
+    if (exact) {
+      for (const [v, e] of exact) { idOf.set(v, list.length); list.push({ r: v & 255, g: (v >>> 8) & 255, b: (v >>> 16) & 255, a: v >>> 24, n: e.n }); }
+    } else {
+      prev = -1;
+      let acc = null;
+      for (let i = 0; i < u32.length; i++) {
+        const v = u32[i];
+        if (v !== prev) {
+          prev = v;
+          const kk = keyOf(v), id = idOf.get(kk);
+          if (id === undefined) { acc = { r: 0, g: 0, b: 0, a: 0, n: 0 }; idOf.set(kk, list.length); list.push(acc); } else acc = list[id];
+        }
+        acc.r += v & 255; acc.g += (v >>> 8) & 255; acc.b += (v >>> 16) & 255; acc.a += v >>> 24; acc.n++;
+      }
+      for (const e of list) { e.r /= e.n; e.g /= e.n; e.b /= e.n; e.a /= e.n; }
+    }
+    // 2) median cut
+    const m = list.length;
+    const ord = new Int32Array(m).map((_, i) => i);
+    const CH = ['r', 'g', 'b', 'a'], WT = { r: 1, g: 1.2, b: 0.9, a: 1.2 };
+    function stats(bx) {
+      let range = -1, pop = 0;
+      for (const ch of CH) {
+        let lo = 1e9, hi = -1;
+        for (let i = bx.s; i < bx.e; i++) { const v = list[ord[i]][ch]; if (v < lo) lo = v; if (v > hi) hi = v; }
+        const r = (hi - lo) * WT[ch];
+        if (r > range) { range = r; bx.ch = ch; }
+      }
+      for (let i = bx.s; i < bx.e; i++) pop += list[ord[i]].n;
+      bx.range = range; bx.pop = pop;
+      return bx;
+    }
+    const boxes = [stats({ s: 0, e: m })];
+    while (boxes.length < maxColors) {
+      let bi = -1, score = 0;
+      boxes.forEach((bx, i) => { const sc = bx.e - bx.s > 1 ? bx.range * Math.sqrt(bx.pop) : 0; if (sc > score) { score = sc; bi = i; } });
+      if (bi < 0) break;
+      const bx = boxes[bi], ch = bx.ch;
+      ord.set(Array.from(ord.subarray(bx.s, bx.e)).sort((x, y) => list[x][ch] - list[y][ch]), bx.s);
+      let acc = 0, cut = bx.s + 1;
+      for (let i = bx.s; i < bx.e - 1; i++) { acc += list[ord[i]].n; if (acc >= bx.pop / 2) { cut = i + 1; break; } }
+      boxes.splice(bi, 1, stats({ s: bx.s, e: cut }), stats({ s: cut, e: bx.e }));
+    }
+    let pal = boxes.map((bx) => {
+      let r = 0, g = 0, b = 0, a = 0, n = 0;
+      for (let i = bx.s; i < bx.e; i++) { const e = list[ord[i]]; r += e.r * e.n; g += e.g * e.n; b += e.b * e.n; a += e.a * e.n; n += e.n; }
+      return { r: r / n, g: g / n, b: b / n, a: a / n };
+    });
+    // 3) k-means 로 한 번 다듬기
+    const assign = new Uint16Array(m);
+    const nearest = (e) => {
+      let bi = 0, bd = Infinity;
+      for (let j = 0; j < pal.length; j++) {
+        const p = pal[j], dr = e.r - p.r, dg = e.g - p.g, db = e.b - p.b, da = e.a - p.a;
+        const dd = dr * dr + dg * dg * 1.3 + db * db * 0.8 + da * da * 1.5;
+        if (dd < bd) { bd = dd; bi = j; }
+      }
+      return bi;
+    };
+    for (let it = 0; it < 2; it++) {
+      for (let i = 0; i < m; i++) assign[i] = nearest(list[i]);
+      if (it === 1) break;
+      const sum = pal.map(() => ({ r: 0, g: 0, b: 0, a: 0, n: 0 }));
+      for (let i = 0; i < m; i++) { const e = list[i], s = sum[assign[i]]; s.r += e.r * e.n; s.g += e.g * e.n; s.b += e.b * e.n; s.a += e.a * e.n; s.n += e.n; }
+      pal = pal.map((p, j) => (sum[j].n ? { r: sum[j].r / sum[j].n, g: sum[j].g / sum[j].n, b: sum[j].b / sum[j].n, a: sum[j].a / sum[j].n } : p));
+    }
+    const colors = Uint32Array.from(pal, (p) => {
+      const a = Math.round(p.a), r = a ? Math.round(p.r) : 0, g = a ? Math.round(p.g) : 0, b = a ? Math.round(p.b) : 0;
+      return ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
+    });
+    // 4) 픽셀마다 번호 + 결과 픽셀 (PSNR 계산용)
+    const idx = new Uint8Array(u32.length), out = new Uint32Array(u32.length);
+    prev = -1;
+    let pi = 0;
+    for (let i = 0; i < u32.length; i++) {
+      const v = u32[i];
+      if (v !== prev) { prev = v; pi = assign[idOf.get(keyOf(v))]; }
+      idx[i] = pi;
+      out[i] = colors[pi];
+    }
+    return { colors, idx, px: new Uint8ClampedArray(out.buffer) };
+  }
+
+  /* ---------- 원본 파일에서 메타데이터만 빼기 (그림 데이터는 그대로) ---------- */
+  const ascii = (u8, a, b) => String.fromCharCode(...u8.subarray(a, b));
+  function exifOrientation(seg) {
+    if (seg.length < 22 || ascii(seg, 4, 8) !== 'Exif') return 0;
+    const t = 10, le = seg[t] === 0x49;
+    const dv = new DataView(seg.buffer, seg.byteOffset, seg.byteLength);
+    const ifd = t + dv.getUint32(t + 4, le);
+    if (ifd + 2 > seg.length) return 0;
+    const n = dv.getUint16(ifd, le);
+    for (let j = 0; j < n; j++) {
+      const e = ifd + 2 + j * 12;
+      if (e + 12 > seg.length) break;
+      if (dv.getUint16(e, le) === 0x0112) return dv.getUint16(e + 8, le);
+    }
+    return 0;
+  }
+  function exifWithOrientation(o) {   // 방향 정보만 담은 최소 EXIF (사진이 돌아가 보이지 않게)
+    const b = new Uint8Array(36), dv = new DataView(b.buffer);
+    b[0] = 0xff; b[1] = 0xe1; dv.setUint16(2, 34);
+    b.set([0x45, 0x78, 0x69, 0x66, 0, 0], 4);
+    b.set([0x4d, 0x4d, 0, 0x2a], 10); dv.setUint32(14, 8);
+    dv.setUint16(18, 1);
+    dv.setUint16(20, 0x0112); dv.setUint16(22, 3); dv.setUint32(24, 1); dv.setUint16(28, o);
+    dv.setUint32(32, 0);
+    return b;
+  }
+  /** JPEG: EXIF(촬영 정보 · 위치 · 미리보기) · XMP · 주석 빼기. 색 프로필(ICC)과 Adobe 정보는 둠 */
+  async function stripJpeg(file) {
+    const u8 = new Uint8Array(await file.arrayBuffer());
+    if (u8[0] !== 0xff || u8[1] !== 0xd8) return null;
+    const parts = [u8.subarray(0, 2)];
+    let i = 2, orient = 1, dropped = 0;
+    while (i + 4 <= u8.length) {
+      if (u8[i] !== 0xff) return null;
+      const m = u8[i + 1];
+      if (m === 0xff) { i++; continue; }
+      if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { parts.push(u8.subarray(i, i + 2)); i += 2; continue; }
+      if (m === 0xd9) break;
+      const end = i + 2 + ((u8[i + 2] << 8) | u8[i + 3]);
+      if (end > u8.length) return null;
+      if (m === 0xda) { parts.push(u8.subarray(i)); break; }   // 그림 데이터부터 끝까지 그대로
+      const seg = u8.subarray(i, end);
+      const app = m >= 0xe0 && m <= 0xef;
+      const icc = m === 0xe2 && seg.length > 16 && ascii(seg, 4, 15) === 'ICC_PROFILE';
+      const keep = !(m === 0xfe || (app && m !== 0xe0 && m !== 0xee && !icc));
+      if (m === 0xe1) { const o = exifOrientation(seg); if (o) orient = o; }
+      if (keep) parts.push(seg); else dropped += seg.length;
+      i = end;
+    }
+    if (!dropped) return null;
+    if (orient > 1 && orient <= 8) parts.splice(parts[1]?.[1] === 0xe0 ? 2 : 1, 0, exifWithOrientation(orient));
+    return new Blob(parts, { type: 'image/jpeg' });
+  }
+  const PNG_KEEP = new Set(['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND', 'sRGB', 'gAMA', 'cHRM', 'iCCP', 'sBIT', 'pHYs']);
+  /** PNG 를 덩어리(chunk) 단위로 훑기 */
+  function pngChunks(u8) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), out = [];
+    if (ascii(u8, 1, 4) !== 'PNG') return null;
+    let i = 8;
+    while (i + 12 <= u8.length) {
+      const end = i + 12 + dv.getUint32(i), type = ascii(u8, i + 4, i + 8);
+      if (end > u8.length) break;
+      out.push({ type, a: i, b: end });
+      i = end;
+      if (type === 'IEND') break;
+    }
+    return out;
+  }
+  /** PNG: 글 · 시간 · EXIF 같은 부가 정보 빼기 */
+  async function stripPng(file) {
+    const u8 = new Uint8Array(await file.arrayBuffer());
+    const list = pngChunks(u8);
+    if (!list) return null;
+    const keep = list.filter((c) => PNG_KEEP.has(c.type));
+    if (keep.length === list.length) return null;
+    return new Blob([u8.subarray(0, 8), ...keep.map((c) => u8.subarray(c.a, c.b))], { type: 'image/png' });
+  }
+  /** 움직이는 이미지(GIF · APNG · WebP)인지 — 다시 만들면 첫 장면만 남으므로 건드리지 않음 */
+  async function isAnimated(file) {
+    const t = file.type;
+    if (t === 'image/gif') {
+      const u8 = new Uint8Array(await file.arrayBuffer());
+      let n = 0;
+      for (let i = 0; i + 2 < u8.length; i++) if (u8[i] === 0x21 && u8[i + 1] === 0xf9 && u8[i + 2] === 0x04 && ++n > 1) return true;
+      return false;
+    }
+    if (t === 'image/png' || t === 'image/apng') {
+      const list = pngChunks(new Uint8Array(await file.arrayBuffer()));
+      return !!list?.some((c) => c.type === 'acTL');
+    }
+    if (t === 'image/webp') {
+      const u8 = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+      return ascii(u8, 12, 16) === 'VP8X' && (u8[20] & 0x02) !== 0;
+    }
+    return false;
+  }
+  /** PNG 에 색 프로필(iCCP)이 있는지 — 있으면 다시 만들 때 색이 달라질 수 있어 무손실에서는 메타데이터 빼기만 */
+  async function pngHasIcc(file) {
+    const list = pngChunks(new Uint8Array(await file.arrayBuffer()));
+    return !!list?.some((c) => c.type === 'iCCP');
+  }
+
+  /* ---------- 브라우저 WebP 무손실 지원 확인 (품질 1 → 픽셀 그대로인지) ---------- */
+  let webpLL = null;
+  function webpLossless() {
+    if (!webpLL) {
+      webpLL = (async () => {
+        await detectFormats;
+        if (!supported.webp) return false;
+        const c = makeCanvas(48, 48), g = c.getContext('2d');
+        const id = g.createImageData(48, 48);
+        for (let i = 0; i < id.data.length; i += 4) {
+          id.data[i] = (i * 7) & 255; id.data[i + 1] = ((i * 13) >> 3) & 255; id.data[i + 2] = (i >> 5) & 255; id.data[i + 3] = 255;
+        }
+        g.putImageData(id, 0, 0);
+        const b = await U.canvasToBlob(c, 'image/webp', 1);
+        return samePixels(pixelsOf(c), await decodePixels(b, 48, 48));
+      })().catch(() => false);
+    }
+    return webpLL;
+  }
+
+  /* ---------- 손실 압축: 기준 화질을 지키는 가장 낮은 품질 찾기 ---------- */
+  // 큰 이미지는 여러 곳에서 떼어 낸 표본으로 품질을 찾고, 마지막에 전체로 한 번 더 확인
+  function sampleOf(src) {
+    const W = src.width, H = src.height;
+    if (W * H <= 3e6) return src;
+    const cols = 3, rows = 2;
+    const T = Math.max(16, Math.floor(Math.min(512, W / cols, H / rows) / 16) * 16);
+    const c = makeCanvas(T * cols, T * rows), g = c.getContext('2d');
+    for (let r = 0; r < rows; r++) {
+      for (let k2 = 0; k2 < cols; k2++) {
+        const sx = clamp(Math.round(((k2 + 0.5) * W) / cols - T / 2), 0, W - T);
+        const sy = clamp(Math.round(((r + 0.5) * H) / rows - T / 2), 0, H - T);
+        g.drawImage(src, sx, sy, T, T, k2 * T, r * T, T, T);
+      }
+    }
+    return c;
+  }
+  async function lossyAuto(src, px, opaque, fid, alive, step) {
+    const mime = FMT[fid].mime;
+    const sample = sampleOf(src), spx = sample === src ? px : pixelsOf(sample);
+    const test = async (q) => {
+      const b = await U.canvasToBlob(sample, mime, q);
+      const d2 = await decodePixels(b, sample.width, sample.height);
+      if (!alive()) throw STALE;
+      step();
+      return psnr(spx, d2, opaque);
+    };
+    if (await test(0.97) < CP_PSNR) return null;   // 가장 높은 품질로도 기준 미달
+    let lo = 0.4, hi = 0.97;
+    for (let i = 0; i < 5; i++) {
+      const mid = (lo + hi) / 2;
+      if (await test(mid) >= CP_PSNR) hi = mid; else lo = mid;
+    }
+    let q = Math.round(hi * 100) / 100;
+    for (let tries = 0; tries < 3; tries++) {
+      const blob = await U.canvasToBlob(src, mime, q);
+      const p = psnr(px, await decodePixels(blob, src.width, src.height), opaque);
+      if (!alive()) throw STALE;
+      step();
+      if (p >= CP_PSNR - 0.2 || q >= 0.97) return { blob, fmt: fid, q, psnr: p };
+      q = Math.min(0.97, q + 0.04);
+    }
+    return null;
+  }
+  /** 목표 용량 이하가 되는 가장 높은 품질 */
+  async function lossyTarget(src, fid, target, alive, step) {
+    const mime = FMT[fid].mime;
+    const enc = async (q) => { const b = await U.canvasToBlob(src, mime, q); if (!alive()) throw STALE; step(); return b; };
+    const top = await enc(0.95);
+    if (top.size <= target) return { blob: top, fmt: fid, q: 0.95 };
+    const low = await enc(0.05);
+    if (low.size > target) return { blob: low, fmt: fid, q: 0.05, missed: true };
+    let lo = 0.05, hi = 0.95, best = low, bq = 0.05;
+    for (let i = 0; i < 7; i++) {
+      const mid = (lo + hi) / 2, b = await enc(mid);
+      if (b.size <= target) { best = b; bq = mid; lo = mid; } else hi = mid;
+    }
+    return { blob: best, fmt: fid, q: bq };
+  }
+
+  /* ---------- 이미지 한 장 줄이기 ---------- */
+  async function compressDoc(d, o, alive, onFrac) {
+    const pr = pristine(d), file = pr ? d.file : null, of = origFmtOf(d);
+    const fmtOk = o.fmt === 'same' || o.fmt === 'best' || o.fmt === of;   // 원본 형식 그대로 둬도 되는지
+    if (file && await isAnimated(file)) return { blob: file, kept: true, note: '움직이는 이미지라 그대로 두었습니다' };
+    let src = flatten(d);
+    const W = src.width, H = src.height;
+    let px = pixelsOf(src), info = analyze(px);
+    let fmts = o.fmt === 'best' ? ['png', 'webp', 'jpg'] : [o.fmt === 'same' ? sameFmt(d) : o.fmt];
+    fmts = fmts.filter((f) => f !== 'webp' || supported.webp);
+    if (!fmts.length) fmts = ['png'];
+    if (o.fmt === 'best' && !info.opaque) fmts = fmts.filter((f) => f !== 'jpg');
+    // 사진처럼 색이 많은 큰 이미지는 '가장 작은 형식'에서 무손실 PNG 를 건너뜀 (손실 압축이 항상 더 작음)
+    if (o.fmt === 'best' && o.mode !== 'lossless' && !info.colors && W * H > 4e6) fmts = fmts.filter((f) => f !== 'png');
+    let note = '';
+    if (fmts.includes('jpg') && !info.opaque) {   // JPG 를 직접 고른 경우: 투명한 부분은 흰색으로
+      const c = makeCanvas(W, H), g = c.getContext('2d');
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, W, H);
+      g.drawImage(src, 0, 0);
+      src = c; px = pixelsOf(c); info = analyze(px);
+      note = '투명한 부분은 흰색으로 채웠습니다';
+    }
+    let done = 0;
+    const total = fmts.length * (o.mode === 'lossless' ? 2 : 9) + 1;
+    const step = () => { done++; onFrac(Math.min(0.97, done / total)); };
+    const cands = [];
+    const add = (r) => { if (r?.blob) cands.push(r); };
+    const ll = await webpLossless();
+    const pngLossless = async () => (canDeflate ? encodePng(px, W, H, info, null, alive) : U.canvasToBlob(src, 'image/png'));
+
+    function finish(r) {
+      if (!r) U.fail('줄이지 못했습니다');
+      // 원본보다 크면 원본 그대로
+      if (file && fmtOk && r.blob.size >= file.size) return { blob: file, kept: true, note: '이미 충분히 작아 원본을 그대로 둡니다' };
+      return { ...r, note: r.note || note };
+    }
+
+    if (o.mode === 'target') {
+      const target = o.target * 1024;
+      if (file && fmtOk && file.size <= target) return { blob: file, kept: true, note: '이미 목표 용량보다 작습니다' };
+      for (const f of fmts) {
+        if (f !== 'png') { add(await lossyTarget(src, f, target, alive, step)); continue; }
+        const b0 = await pngLossless();
+        step();
+        if (b0.size <= target || !canDeflate) { add({ blob: b0, fmt: 'png', lossless: true, missed: b0.size > target }); continue; }
+        let r = { blob: b0, fmt: 'png', lossless: true, missed: true };
+        for (const n of [256, 128, 64, 32, 16, 8, 4, 2]) {
+          if (info.colors && n >= info.colors.size) continue;
+          const qz = quantize(px, n);
+          await U.tick();
+          if (!alive()) throw STALE;
+          const b = await encodePng(qz.px, W, H, info, { colors: qz.colors, idx: qz.idx }, alive);
+          step();
+          if (b.size < r.blob.size) r = { blob: b, fmt: 'png', colors: n, psnr: psnr(px, qz.px, info.opaque), missed: b.size > target };
+          if (b.size <= target) break;
+        }
+        add(r);
+      }
+      // 목표를 맞춘 것 중 화질(PSNR)이 가장 좋은 것, 없으면 가장 작은 것
+      const ok = cands.filter((c) => !c.missed);
+      for (const c of ok) {
+        if (c.psnr == null && !c.lossless) c.psnr = psnr(px, await decodePixels(c.blob, W, H), info.opaque);
+        if (!alive()) throw STALE;
+      }
+      const score = (c) => (c.lossless ? Infinity : c.psnr);
+      const pick = ok.length ? ok.sort((a, b) => score(b) - score(a))[0] : cands.sort((a, b) => a.blob.size - b.blob.size)[0];
+      if (o.fmt === 'same' && pick?.fmt === 'png' && !info.colors && pick.psnr < 35 && supported.webp) {
+        note = note || '형식을 ‘가장 작은 형식’으로 바꾸면 같은 용량에서 화질이 훨씬 좋습니다';
+      }
+      return finish(pick);
+    }
+
+    // 무손실 후보: 원본에서 메타데이터만 빼기
+    if (file && (fmts.includes(of) || o.fmt === 'best')) {
+      if (of === 'jpg') add({ blob: await stripJpeg(file), fmt: 'jpg', lossless: true, stripped: true });
+      if (of === 'png') add({ blob: await stripPng(file), fmt: 'png', lossless: true, stripped: true });
+      step();
+    }
+    if (!alive()) throw STALE;
+    const iccPng = file && of === 'png' ? await pngHasIcc(file) : false;
+    // 무손실 확인: 원본 파일과 새 파일을 같은 방법으로 열어 픽셀이 모두 같은지 (반투명 픽셀은 브라우저 계산 때문에 1씩 어긋날 수 있음)
+    let refPx = null;
+    const exact = async (b) => {
+      if (!file) return true;   // 편집한 이미지: 지금 화면의 픽셀을 그대로 담았으면 무손실
+      refPx ||= await decodePixels(file, W, H);
+      return samePixels(refPx, await decodePixels(b, W, H));
+    };
+    for (const f of fmts) {
+      if (f === 'png') {
+        if (!(o.mode === 'lossless' && iccPng)) {
+          const b = await pngLossless();
+          step();
+          if (await exact(b)) add({ blob: b, fmt: 'png', lossless: true });
+          else if (o.mode !== 'lossless') add({ blob: b, fmt: 'png', psnr: psnr(px, await decodePixels(b, W, H), info.opaque) });
+        }
+        if (o.mode === 'auto' && !info.colors && canDeflate) {   // 256색으로 줄여도 화질 기준을 넘는지
+          const qz = quantize(px, 256);
+          await U.tick();
+          if (!alive()) throw STALE;
+          const p = psnr(px, qz.px, info.opaque);
+          step();
+          if (p >= CP_PSNR) add({ blob: await encodePng(qz.px, W, H, info, { colors: qz.colors, idx: qz.idx }, alive), fmt: 'png', colors: 256, psnr: p });
+        }
+      } else if (f === 'webp') {
+        if (ll && (o.mode === 'lossless' || info.colors || W * H <= 4e6)) {
+          const b = await U.canvasToBlob(src, 'image/webp', 1);
+          step();
+          if (file ? await exact(b) : samePixels(px, await decodePixels(b, W, H))) add({ blob: b, fmt: 'webp', lossless: true });
+        }
+        if (o.mode === 'auto') add(await lossyAuto(src, px, info.opaque, 'webp', alive, step));
+      } else if (f === 'jpg' && o.mode === 'auto') {
+        add(await lossyAuto(src, px, info.opaque, 'jpg', alive, step));
+      }
+      if (!alive()) throw STALE;
+    }
+    if (!cands.length) {
+      if (file && fmtOk) {
+        return { blob: file, kept: true, note: o.mode === 'lossless' ? '픽셀을 그대로 지키면서 더 줄일 수 없어 원본을 그대로 둡니다' : '화질을 지키며 더 줄일 수 없어 원본을 그대로 둡니다' };
+      }
+      if (o.mode === 'lossless') {   // 고른 형식으로는 무손실이 안 됨 → PNG
+        add({ blob: await pngLossless(), fmt: 'png', lossless: true });
+        if (fmts.includes('jpg')) note = note || 'JPG는 다시 만들면 화질이 바뀌어 PNG로 만들었습니다';
+        else if (fmts.includes('webp')) note = note || 'WebP 무손실을 쓸 수 없어 PNG로 만들었습니다';
+      } else {
+        const f = fmts[0];
+        add({ blob: await U.canvasToBlob(src, FMT[f].mime, FMT[f].lossy ? 0.95 : undefined), fmt: f, q: FMT[f].lossy ? 0.95 : null });
+      }
+    }
+    const best = cands.sort((a, b) => a.blob.size - b.blob.size)[0];
+    // 사진처럼 색이 많은 PNG 를 PNG 로 두면 줄어드는 폭이 작음 → 형식 바꾸기 안내
+    if (o.fmt === 'same' && best.fmt === 'png' && !info.colors && W * H > 1e6 && supported.webp) {
+      note = note || '사진이라면 형식을 ‘가장 작은 형식’으로 바꾸면 훨씬 줄어듭니다';
+    }
+    return finish(best);
+  }
+
+  /* ---------- 실행 · 화면 ---------- */
+  const cpKey = (d) => `${d.version}|${pristine(d)}|${cp.mode}|${cp.fmt}|${cp.mode === 'target' ? cp.target : ''}`;
+  const cpResult = (d) => (d.cp && d.cp.key === cpKey(d) ? d.cp : null);
+  const resultName = (d, r) => (r.kept ? d.name : `${U.baseName(d.name).replace(/[\\/:*?"<>|]+/g, '_')}.${FMT[r.fmt]?.ext || r.fmt}`);
+
+  async function runCompress() {
+    if (tool !== 'compress' || !cur) return;
+    const my = ++cpRun;
+    const alive = () => my === cpRun && tool === 'compress';
+    updateCpHint();
+    if (cp.mode === 'target' && !(cp.target > 0)) { renderCompress(); return; }
+    await detectFormats;
+    if (!alive()) return;
+    const todo = docs.filter((d) => !cpResult(d));
+    todo.forEach((d) => { d.cpBusy = my; d.cpFrac = 0; });
+    renderCompress();
+    if (!todo.length) return;
+    const heavy = todo.length > 1 || todo.some((d) => d.base.width * d.base.height > 2e6);
+    const prog = heavy ? U.progress('용량 줄이기', { fraction: 0, label: `0/${todo.length}장` }) : null;
+    for (let i = 0; i < todo.length && alive(); i++) {
+      const d = todo[i];
+      if (!docs.includes(d)) continue;
+      prog?.set(i / todo.length, `${i + 1}/${todo.length}장 · ${d.name}`);
+      const key = cpKey(d);
+      await U.tick();
+      try {
+        const r = await compressDoc(d, { ...cp }, alive, (f) => {
+          d.cpFrac = f;
+          prog?.set((i + f) / todo.length);
+          paintRowProgress(d);
+        });
+        if (!alive()) break;
+        d.cp = { key, r };
+      } catch (e) {
+        if (e === STALE || !alive()) break;
+        console.error(e);
+        d.cp = { key, err: e?.userMessage || '줄이지 못했습니다' };
+      }
+      if (d.cpBusy === my) d.cpBusy = 0;
+      renderCompress();
+    }
+    todo.forEach((d) => { if (d.cpBusy === my) d.cpBusy = 0; });
+    if (!alive()) { prog?.close(); return; }
+    const t = totals();
+    prog?.done(t.before ? `${U.fmtBytes(t.before)} → ${U.fmtBytes(t.after)}` : '완료');
+  }
+
+  function totals() {
+    let before = 0, after = 0, n = 0;
+    for (const d of docs) {
+      const r = cpResult(d)?.r;
+      if (!r || d.cpBusy || !d.file || d.scaled) continue;
+      n++;
+      after += r.blob.size;
+      before += d.file.size;
+    }
+    return { before, after, n };
+  }
+
+  function updateCpHint() {
+    const H = {
+      auto: '해상도는 그대로 두고, 눈으로 차이를 느끼기 어려운 수준(PSNR 40dB 이상)까지만 압축합니다. 더 작아지지 않으면 원본을 그대로 둡니다.',
+      lossless: '픽셀이 하나도 바뀌지 않습니다. 촬영 정보 같은 메타데이터를 빼고 압축 방식만 바꾸므로 줄어드는 폭은 작을 수 있습니다.',
+      target: '정한 용량 이하가 될 때까지 품질(PNG는 색 수)을 낮춥니다. 해상도는 줄이지 않습니다.',
+    };
+    $('#cp-hint').textContent = H[cp.mode];
+    $('#cp-target-wrap').hidden = cp.mode !== 'target';
+    $('#cp-fmt option[value="jpg"]').disabled = cp.mode === 'lossless';
+    if (cp.mode === 'lossless' && cp.fmt === 'jpg') { cp.fmt = 'same'; $('#cp-fmt').value = 'same'; }
+    $$('#cp-mode button').forEach((b) => b.classList.toggle('active', b.dataset.v === cp.mode));
+  }
+
+  function rowThumb(d) {
+    const c = makeCanvas(1, 1), dpr = window.devicePixelRatio || 1, S = Math.round(56 * dpr);
+    const sc = Math.min(S / d.thumb.width, S / d.thumb.height, 1);
+    c.width = Math.max(1, Math.round(d.thumb.width * sc));
+    c.height = Math.max(1, Math.round(d.thumb.height * sc));
+    c.getContext('2d').drawImage(d.thumb, 0, 0, c.width, c.height);
+    c.style.width = `${c.width / dpr}px`;
+    c.style.height = `${c.height / dpr}px`;
+    return c;
+  }
+  function paintRowProgress(d) {
+    const bar = cpList.querySelector(`.cp-row[data-id="${d.id}"] .cp-bar > i`);
+    if (bar) bar.style.width = `${Math.round((d.cpFrac || 0) * 100)}%`;
+  }
+  const pctHtml = (diff) => `<span class="cp-pct ${diff <= 0 ? 'down' : 'up'}">${diff <= 0 ? '−' : '+'}${Math.abs(diff * 100).toFixed(Math.abs(diff) < 0.1 ? 1 : 0)}%</span>`;
+
+  function renderCompress() {
+    if (tool !== 'compress') return;
+    cpList.textContent = '';
+    for (const d of docs) {
+      const row = document.createElement('div');
+      row.className = 'cp-row';
+      row.dataset.id = String(d.id);
+      const res = cpResult(d), r = res?.r, err = res?.err;
+      const before = d.file && !d.scaled ? d.file.size : null;
+      const fmtIn = FMT_LABEL[origFmtOf(d)] || '';
+      let state;
+      if (d.cpBusy) state = '<span class="cp-busy">줄이는 중…</span><span class="cp-bar"><i></i></span>';
+      else if (cp.mode === 'target' && !(cp.target > 0)) state = '<span class="faint">목표 용량을 입력하세요</span>';
+      else if (err) state = `<span class="cp-err">${U.escapeHtml(err)}</span>`;
+      else if (r) {
+        const detail = [];
+        if (!r.kept) {
+          detail.push(FMT_LABEL[r.fmt] || r.fmt);
+          if (r.stripped) detail.push('메타데이터만 제거');
+          else if (r.lossless) detail.push('무손실');
+          else if (r.colors) detail.push(`${r.colors}색`);
+          else if (r.q != null) detail.push(`품질 ${Math.round(r.q * 100)}`);
+          if (r.psnr != null && Number.isFinite(r.psnr) && !r.lossless) detail.push(`PSNR ${r.psnr.toFixed(1)}dB`);
+          if (r.missed) detail.push('<span class="cp-err">목표 용량까지 줄이지 못했습니다</span>');
+        }
+        if (r.note) detail.push(U.escapeHtml(r.note));
+        const pct = before == null ? '' : r.kept ? '<span class="cp-pct same">그대로</span>' : pctHtml((r.blob.size - before) / before);
+        state = `<span class="cp-sizes">${before ? `<span class="cp-from">${U.fmtBytes(before)}</span><span class="cp-arrow" data-icon="arrow-right"></span>` : ''}<strong>${U.fmtBytes(r.blob.size)}</strong>${pct}</span>
+          <span class="cp-detail">${detail.join(' · ')}</span>`;
+      } else state = '<span class="faint">대기 중</span>';
+      const th = document.createElement('button');
+      th.type = 'button';
+      th.className = 'cp-thumb';
+      th.title = '크게 보기 · 원본과 비교';
+      th.appendChild(rowThumb(d));
+      row.appendChild(th);
+      const info = document.createElement('div');
+      info.className = 'cp-info';
+      info.innerHTML = `<div class="cp-name" title="${U.escapeHtml(d.name)}">${U.escapeHtml(d.name)}</div>
+        <div class="cp-meta">${d.base.width} × ${d.base.height}px${fmtIn ? ` · ${fmtIn}` : ''}${d.file && !pristine(d) ? ' · 편집한 상태로' : ''}</div>
+        <div class="cp-state">${state}</div>`;
+      row.appendChild(info);
+      const acts = document.createElement('div');
+      acts.className = 'cp-acts';
+      acts.innerHTML = `<button type="button" class="btn btn-sm" data-act="save"${r && !d.cpBusy ? '' : ' disabled'}><span data-icon="download"></span>저장</button>
+        <button type="button" class="ibtn" data-act="remove" title="목록에서 빼기" aria-label="목록에서 빼기"><span data-icon="x"></span></button>`;
+      row.appendChild(acts);
+      cpList.appendChild(row);
+      if (d.cpBusy) paintRowProgress(d);
+    }
+    U.hydrateIcons(cpList);
+    const t = totals();
+    $('#cp-sum').innerHTML = t.n && t.before ? `${t.n}장 · ${U.fmtBytes(t.before)} → <strong>${U.fmtBytes(t.after)}</strong> ${pctHtml((t.after - t.before) / t.before)}` : '';
+    const ready = docs.filter((d) => cpResult(d)?.r);
+    $('#cp-save-all').disabled = !ready.length || docs.some((d) => d.cpBusy);
+    $('#cp-save-all-text').textContent = docs.length > 1 ? `모두 저장 (ZIP · ${docs.length}장)` : '저장';
+  }
+
+  cpList.addEventListener('click', (e) => {
+    const row = e.target.closest('.cp-row');
+    if (!row) return;
+    const d = docs.find((x) => x.id === Number(row.dataset.id));
+    if (!d) return;
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    const r = cpResult(d)?.r;
+    if (act === 'remove') removeDoc(d);
+    else if (act === 'save' && r) U.download(r.blob, resultName(d, r));
+    else if (e.target.closest('.cp-thumb')) previewResult(d, r);
+  });
+
+  function previewResult(d, r) {
+    const before = d.file && !d.scaled ? d.file : null;
+    const urls = [];
+    const url = (b) => { const u = URL.createObjectURL(b); urls.push(u); return u; };
+    const showRes = !!(r && !r.kept);
+    const body = document.createElement('div');
+    body.className = 'cp-preview';
+    body.innerHTML = `<div class="seg cpv-seg">
+        ${showRes ? `<button type="button" data-v="after" class="active">결과 · ${U.fmtBytes(r.blob.size)}</button>` : ''}
+        <button type="button" data-v="before"${showRes ? '' : ' class="active"'}>원본${before ? ` · ${U.fmtBytes(before.size)}` : ''}</button>
+      </div>
+      <div class="cpv-img" title="눌러서 실제 크기 / 화면 맞춤"><img alt=""></div>
+      <p class="hint">이미지를 누르면 실제 크기(100%)로 봅니다. 결과와 원본을 번갈아 눌러 비교하세요.</p>`;
+    const img = body.querySelector('img'), seg = body.querySelector('.cpv-seg');
+    const srcBefore = before ? url(before) : flatten(d).toDataURL('image/png');
+    const srcAfter = showRes ? url(r.blob) : srcBefore;
+    img.src = showRes ? srcAfter : srcBefore;
+    seg.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-v]');
+      if (!b) return;
+      $$('button', seg).forEach((x) => x.classList.toggle('active', x === b));
+      img.src = b.dataset.v === 'after' ? srcAfter : srcBefore;
+    });
+    body.querySelector('.cpv-img').addEventListener('click', (e) => e.currentTarget.classList.toggle('actual'));
+    U.modal({ title: d.name, body, width: 960, onClose: () => urls.forEach((u) => URL.revokeObjectURL(u)) });
+  }
+
+  $('#cp-mode').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]');
+    if (!b || cp.mode === b.dataset.v) return;
+    cp.mode = b.dataset.v;
+    if (cp.mode === 'target') setTimeout(() => $('#cp-target').focus(), 0);
+    runCompress();
+  });
+  $('#cp-fmt').addEventListener('change', () => { cp.fmt = $('#cp-fmt').value; runCompress(); });
+  let cpTimer = 0;
+  $('#cp-target').addEventListener('input', () => {
+    cp.target = Math.max(0, U.num($('#cp-target').value) || 0);
+    clearTimeout(cpTimer);
+    cpTimer = setTimeout(runCompress, 450);
+  });
+  $('#cp-add').addEventListener('click', () => dz.open());
+  $('#cp-save-all').addEventListener('click', (e) => U.busy(e.currentTarget, async () => {
+    const ready = docs.map((d) => ({ d, r: cpResult(d)?.r })).filter((x) => x.r);
+    if (!ready.length) return;
+    if (ready.length === 1) { U.download(ready[0].r.blob, resultName(ready[0].d, ready[0].r)); return; }
+    if (!window.JSZip) U.fail('ZIP 라이브러리를 불러오지 못했습니다');
+    const zip = new window.JSZip(), used = new Set();
+    ready.forEach(({ d, r }) => zip.file(uniqueName(resultName(d, r), used), r.blob));
+    const blob = await U.withProgress(`이미지 ${ready.length}장 ZIP으로 저장`, (p) =>
+      zip.generateAsync({ type: 'blob' }, (m) => p.set(m.percent / 100, 'ZIP 묶는 중')), { doneText: (zb) => `저장했습니다 · ${U.fmtBytes(zb.size)}` });
+    U.download(blob, 'images-compressed.zip', 'application/zip');
+  }));
 
   /* =========================================================
      키보드 · 해시

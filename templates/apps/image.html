@@ -26,6 +26,7 @@
         <button type="button" class="tab" data-tool="shape" title="도형 (U)"><span data-icon="shapes"></span>도형</button>
         <button type="button" class="tab" data-tool="mosaic" title="모자이크 · 흐림으로 가리기 (B)"><span data-icon="mosaic"></span>모자이크</button>
         <button type="button" class="tab" data-tool="merge" title="여러 이미지 합치기 (M)"><span data-icon="images"></span>합치기</button>
+        <button type="button" class="tab" data-tool="compress" title="해상도는 그대로 두고 용량 줄이기 (R)"><span data-icon="shrink"></span>용량 줄이기</button>
       </div>
       <span class="tb-sep"></span>
       <div class="tb-group">
@@ -34,7 +35,7 @@
       </div>
       <span class="spacer"></span>
       <button type="button" class="ibtn" id="img-add" title="이미지 추가" aria-label="이미지 추가"><span data-icon="image-plus"></span></button>
-      <button type="button" class="btn btn-sm" id="img-copy" title="지금 상태 그대로 클립보드에 복사 (Ctrl+C)"><span data-icon="copy"></span>복사</button>
+      <button type="button" class="btn btn-sm" id="img-copy" title="지금 보이는 그대로(원본 크기, PNG) 클립보드에 복사 (Ctrl+C)"><span data-icon="copy"></span><span class="btn-text">현재 이미지 복사</span></button>
       <button type="button" class="btn btn-sm btn-primary" id="img-save" title="저장 (Ctrl+S)"><span data-icon="download"></span>저장</button>
     </div>
 
@@ -91,6 +92,10 @@
           <button type="button" data-v="right" title="오른쪽 정렬" aria-label="오른쪽 정렬"><span data-icon="align-right"></span></button>
         </div>
         <label class="check small" data-opt="fill"><input type="checkbox" id="st-fill"> 채우기</label>
+        <label class="tb-group" data-opt="opacity"><span class="tb-label">불투명도</span>
+          <input type="range" class="w-range" id="st-opacity" min="5" max="100" value="100">
+          <span class="tb-val pct" id="st-opacity-val">100%</span>
+        </label>
         <!-- 모자이크(가리기) -->
         <div class="seg" id="mz-mode" data-opt="mzmode">
           <button type="button" data-v="pixel">모자이크</button>
@@ -102,8 +107,8 @@
           <button type="button" data-v="ellipse" title="원형 영역" aria-label="원형 영역"><span data-icon="circle"></span></button>
         </div>
         <label class="tb-group" data-opt="mzstrength"><span class="tb-label">강도</span>
-          <input type="range" class="w-range" id="mz-strength" min="1" max="100" value="35">
-          <span class="tb-val" id="mz-strength-val">35</span>
+          <input type="range" class="w-range" id="mz-strength" min="1" max="100" value="20">
+          <span class="tb-val" id="mz-strength-val">20</span>
         </label>
         <div class="tb-group" data-opt="mzcolor"><span class="tb-label">색</span>
           <div class="swatches" id="mz-swatches">
@@ -113,10 +118,6 @@
           </div>
           <input class="input color-in" type="color" id="mz-color" value="#18181b" aria-label="색 직접 고르기">
         </div>
-        <label class="tb-group" data-opt="mzopacity"><span class="tb-label">불투명도</span>
-          <input type="range" class="w-range" id="mz-opacity" min="5" max="100" value="100">
-          <span class="tb-val mz-pct" id="mz-opacity-val">100%</span>
-        </label>
         <span class="spacer"></span>
         <div class="tb-group" data-opt="actions">
           <button type="button" class="btn btn-sm btn-ghost" id="obj-dup"><span data-icon="copy"></span>복제</button>
@@ -201,13 +202,38 @@
         <span class="small muted" id="merge-meta"></span>
         <button type="button" class="btn btn-sm btn-primary" id="merge-apply"><span data-icon="images"></span>합치기 적용</button>
       </div>
+
+      <!-- 용량 줄이기 -->
+      <div class="opt-panel" id="opt-compress" hidden>
+        <div class="seg" id="cp-mode">
+          <button type="button" data-v="auto" class="active" title="눈으로 구분하기 어려운 수준까지만 압축">자동 (화질 유지)</button>
+          <button type="button" data-v="lossless" title="픽셀이 하나도 바뀌지 않게">무손실</button>
+          <button type="button" data-v="target" title="정한 용량 이하로">목표 용량</button>
+        </div>
+        <label class="tb-group" id="cp-target-wrap" hidden><span class="tb-label">목표</span>
+          <span class="input-affix"><input class="input w-sm" type="number" id="cp-target" min="1" placeholder="예: 200"><span class="affix">KB</span></span>
+        </label>
+        <label class="tb-group"><span class="tb-label">형식</span>
+          <select class="select" id="cp-fmt">
+            <option value="same">원본과 같게</option>
+            <option value="best">가장 작은 형식</option>
+            <option value="jpg">JPG</option>
+            <option value="webp">WebP</option>
+            <option value="png">PNG</option>
+          </select>
+        </label>
+        <span class="spacer"></span>
+        <span class="small muted cp-sum" id="cp-sum"></span>
+        <button type="button" class="btn btn-sm btn-primary" id="cp-save-all"><span data-icon="download"></span><span id="cp-save-all-text">모두 저장</span></button>
+      </div>
     </div>
   </div>
 
   <!-- 불러온 이미지 목록 -->
   <div class="img-tray" id="img-tray" aria-label="불러온 이미지"></div>
 
-  <!-- 캔버스 -->
+  <!-- 캔버스 + 레이어 -->
+  <div class="img-main" id="img-main">
   <div class="img-wrap" id="img-wrap">
     <div class="img-stage" id="img-stage">
       <canvas class="img-layer" id="img-layer"></canvas>
@@ -221,12 +247,31 @@
         <p class="small faint">위의 <strong>이미지 추가</strong>로 더 넣고, 아래 목록에서 체크 · 드래그로 고르고 순서를 바꿉니다.</p>
       </div>
     </div>
+    <div class="cp-box" id="cp-box" hidden>
+      <p class="cp-hint" id="cp-hint"></p>
+      <div class="cp-list" id="cp-list"></div>
+      <button type="button" class="btn btn-sm cp-add" id="cp-add"><span data-icon="plus"></span>이미지 추가</button>
+    </div>
+  </div>
+
+  <aside class="img-layers" id="img-layers" aria-label="레이어">
+    <div class="lay-head">
+      <span data-icon="layers"></span><strong>레이어</strong><span class="faint lay-count" id="lay-count"></span>
+    </div>
+    <ol class="lay-list" id="lay-list"></ol>
+    <p class="lay-empty" id="lay-empty">텍스트 · 펜 · 도형 · 모자이크를 넣으면 여기에 하나씩 쌓입니다. 누르면 선택해서 고칠 수 있습니다.</p>
+    <div class="lay-item lay-bg" id="lay-bg" title="원본 이미지 (자르기 · 회전으로만 바뀜)">
+      <span class="lay-thumb" id="lay-bg-thumb"></span>
+      <span class="lay-name">원본 이미지</span>
+      <span class="lay-lock" data-icon="lock" aria-hidden="true"></span>
+    </div>
+  </aside>
   </div>
 
   <div class="img-status">
     <span id="img-info"></span>
     <span class="spacer"></span>
-    <span class="faint img-keys">V 선택 · C 자르기 · T 텍스트 · P 펜 · U 도형 · B 모자이크 · M 합치기 · Ctrl+C 복사 · Ctrl+Z 실행 취소</span>
+    <span class="faint img-keys">V 선택 · C 자르기 · T 텍스트 · P 펜 · U 도형 · B 모자이크 · M 합치기 · R 용량 줄이기 · Ctrl+C 복사 · Ctrl+Z 실행 취소</span>
     <div class="img-zoom" id="img-zoom">
       <button type="button" class="ibtn" id="zoom-out" title="축소" aria-label="축소"><span data-icon="zoom-out"></span></button>
       <button type="button" class="zoom-label" id="zoom-label" title="100%로 보기 (Ctrl+휠로 확대 · 축소)">100%</button>
