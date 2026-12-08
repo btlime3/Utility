@@ -1,7 +1,7 @@
 /* ==========================================================
    이미지 편집 — 한 화면에서 자르기 · 합치기 · 텍스트 · 펜 · 도형 · 모자이크.
    넣은 요소는 레이어 목록으로 보고 고치며, 저장할 때는 하나로 합친 최종 이미지만 만듭니다.
-   용량 줄이기(해상도 유지)와 형식 변환(PNG · JPG · WebP · ICO · BMP)
+   용량 줄이기(해상도 유지)와 형식 변환(PNG · JPG · WebP · AVIF · GIF · TIFF · BMP · ICO · SVG)
    ========================================================== */
 (() => {
   'use strict';
@@ -106,6 +106,255 @@
   }
 
   /* =========================================================
+     여러 형식 열기 — 형식은 확장자가 아니라 파일 앞부분으로 판단
+     (PNG · JPG · WebP · AVIF · GIF · BMP · ICO 는 브라우저가, SVG · TIFF 는 직접 처리)
+     ========================================================= */
+  const EXT_MIME = {
+    png: 'image/png', apng: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg', jpe: 'image/jpeg',
+    webp: 'image/webp', avif: 'image/avif', gif: 'image/gif', bmp: 'image/bmp', dib: 'image/bmp',
+    ico: 'image/x-icon', cur: 'image/x-icon', svg: 'image/svg+xml', tif: 'image/tiff', tiff: 'image/tiff',
+    heic: 'image/heic', heif: 'image/heif', hif: 'image/heif',
+  };
+  const extOf = (name) => (/\.([a-z0-9]+)$/i.exec(name || '')?.[1] || '').toLowerCase();
+  const isImageFile = (f) => (f.type || '').startsWith('image/') || !!EXT_MIME[extOf(f.name)];
+  const openError = (msg) => Object.assign(new Error(msg), { userMessage: msg });
+
+  async function sniffType(f) {
+    const h = new Uint8Array(await f.slice(0, 1024).arrayBuffer());
+    const s = (a, b) => String.fromCharCode(...h.subarray(a, b));
+    if (h[0] === 0x89 && s(1, 4) === 'PNG') return 'image/png';
+    if (h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff) return 'image/jpeg';
+    if (s(0, 4) === 'RIFF' && s(8, 12) === 'WEBP') return 'image/webp';
+    if (s(0, 4) === 'GIF8') return 'image/gif';
+    if (s(0, 2) === 'BM') return 'image/bmp';
+    if (s(0, 4) === 'II*\0' || s(0, 4) === 'MM\0*') return 'image/tiff';
+    if (h[0] === 0 && h[1] === 0 && (h[2] === 1 || h[2] === 2) && h[3] === 0 && (h[4] | h[5])) return 'image/x-icon';
+    if (s(4, 8) === 'ftyp') {   // AVIF · HEIC (ISO BMFF)
+      const end = Math.min(h.length, ((h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3]) >>> 0);
+      const brands = [s(8, 12)];
+      for (let i = 16; i + 4 <= end; i += 4) brands.push(s(i, i + 4));
+      if (brands.some((b) => b === 'avif' || b === 'avis')) return 'image/avif';
+      if (brands.some((b) => /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(b))) return 'image/heic';
+    }
+    const text = new TextDecoder().decode(h).replace(/^\uFEFF/, '').trimStart();
+    if (text.startsWith('<') && (/<svg[\s>]/i.test(text) || extOf(f.name) === 'svg' || f.type === 'image/svg+xml')) return 'image/svg+xml';
+    return f.type || EXT_MIME[extOf(f.name)] || '';
+  }
+
+  /** File → { src(캔버스에 그릴 수 있는 것), w, h, type, note } */
+  async function decodeImage(f) {
+    const type = await sniffType(f);
+    if (type === 'image/svg+xml') return decodeSvg(f);
+    if (type === 'image/tiff') {
+      try { return { ...(await decodeTiff(f)), type }; } catch (err) {
+        // 직접 못 여는 TIFF(JPEG 압축 등)는 브라우저에 한 번 더 맡겨 봄 (Safari 는 엶)
+        try { const img = await U.loadImage(f); return { src: img, w: img.naturalWidth, h: img.naturalHeight, type }; } catch { throw err; }
+      }
+    }
+    let img;
+    try {
+      img = await U.loadImage(!type || f.type === type ? f : new Blob([f], { type }));
+    } catch {
+      if (type === 'image/heic' || type === 'image/heif') throw openError('HEIC(아이폰 사진) 형식은 이 브라우저에서 열 수 없습니다 · 사진 앱에서 JPG로 내보낸 뒤 올려 주세요');
+      throw openError('이 브라우저에서 열 수 없는 형식입니다');
+    }
+    let note = '';
+    if (type === 'image/gif' && gifFrameCount(new Uint8Array(await f.arrayBuffer())) > 1) note = '움직이는 GIF는 첫 장면만 열어 편집합니다';
+    return { src: img, w: img.naturalWidth, h: img.naturalHeight, type, note };
+  }
+
+  /** GIF 장면 수 (2 이상이면 바로 멈춤) */
+  function gifFrameCount(u8) {
+    let p = 13, n = 0;
+    if (u8[10] & 0x80) p += 3 << ((u8[10] & 7) + 1);
+    const skipBlocks = () => { while (p < u8.length && u8[p]) p += u8[p] + 1; p++; };
+    while (p < u8.length) {
+      const b = u8[p++];
+      if (b === 0x21) { p++; skipBlocks(); } else if (b === 0x2c) {
+        if (++n > 1) return n;
+        const pk = u8[p + 8];
+        p += 9;
+        if (pk & 0x80) p += 3 << ((pk & 7) + 1);
+        p++;
+        skipBlocks();
+      } else break;
+    }
+    return n;
+  }
+
+  /** SVG → 그림. 크기가 없으면 viewBox 로 정하고, 아이콘처럼 작은 벡터는 긴 변 1024px 로 그림 */
+  async function decodeSvg(f) {
+    let text = (await f.text()).replace(/^\uFEFF/, '');
+    if (!/xmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/.test(text)) text = text.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    if (/\bxlink:/.test(text) && !/xmlns:xlink\s*=/.test(text)) text = text.replace(/<svg\b/i, '<svg xmlns:xlink="http://www.w3.org/1999/xlink"');
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+    const svg = doc.documentElement;
+    if (!svg || svg.localName !== 'svg' || doc.getElementsByTagName('parsererror').length) throw openError('SVG 파일을 읽을 수 없습니다');
+    const len = (v) => {
+      const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(px|pt|pc|mm|cm|in)?\s*$/i.exec(v || '');
+      if (!m) return 0;
+      const n = parseFloat(m[1]) * ({ px: 1, pt: 4 / 3, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96 }[(m[2] || 'px').toLowerCase()]);
+      return n > 0 && Number.isFinite(n) ? n : 0;
+    };
+    const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    const hasVB = vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0;
+    let w = len(svg.getAttribute('width')), h = len(svg.getAttribute('height'));
+    const sized = !!(w || h);
+    const ratio = hasVB ? vb[2] / vb[3] : w && h ? w / h : 1;
+    if (w && !h) h = w / ratio;
+    if (h && !w) w = h * ratio;
+    if (!w || !h) { if (hasVB) { w = vb[2]; h = vb[3]; } else { w = 1024; h = 1024; } }
+    if (!hasVB) svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    // 사진 한 장만 담은 SVG 는 그 크기 그대로, 아이콘처럼 작은 벡터는 긴 변 1024px 로 크게
+    const rasterOnly = !!svg.querySelector('image') && !svg.querySelector('path, rect, circle, ellipse, line, polyline, polygon, text, use');
+    const long = Math.max(w, h), small = !rasterOnly && long < (sized ? 256 : 512);
+    const s = small ? 1024 / long : long > 8192 ? 8192 / long : 1;
+    const W = Math.max(1, Math.round(w * s)), H = Math.max(1, Math.round(h * s));
+    svg.setAttribute('width', W);
+    svg.setAttribute('height', H);
+    let img;
+    try {
+      img = await U.loadImage(new Blob([new XMLSerializer().serializeToString(doc)], { type: 'image/svg+xml' }));
+    } catch { throw openError('이 SVG는 그릴 수 없습니다'); }
+    return { src: img, w: W, h: H, type: 'image/svg+xml', note: s > 1 ? `작은 SVG라 ${W}×${H}px로 크게 그려서 엽니다` : '' };
+  }
+
+  /* ---------- TIFF 읽기 (첫 장 · 무압축 · LZW · Deflate · PackBits, 회색조 · RGB · 팔레트 · CMYK, 1~16비트) ---------- */
+  async function decodeTiff(f) {
+    const buf = await f.arrayBuffer(), dv = new DataView(buf), u8 = new Uint8Array(buf);
+    const le = u8[0] === 0x49;
+    const u16 = (o) => dv.getUint16(o, le), u32 = (o) => dv.getUint32(o, le);
+    const bad = (m = '이 TIFF 파일은 열 수 없습니다') => openError(m);
+    if (u8.length < 16 || u16(2) !== 42) throw bad();
+    const ifd = u32(4);
+    if (ifd + 2 > u8.length) throw bad();
+    const SZ = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 16: 8 };
+    const tags = {};
+    for (let i = 0, n = u16(ifd); i < n; i++) {
+      const e = ifd + 2 + i * 12;
+      if (e + 12 > u8.length) break;
+      const tag = u16(e), type = u16(e + 2), cnt = u32(e + 4), sz = SZ[type] || 1;
+      const off = sz * cnt <= 4 ? e + 8 : u32(e + 8), vals = [];
+      for (let j = 0, m = Math.min(cnt, 1 << 20); j < m; j++) {
+        const o = off + j * sz;
+        if (o + sz > u8.length) break;
+        vals.push(type === 3 || type === 8 ? u16(o) : type === 4 || type === 9 ? u32(o) : type === 5 ? u32(o) / (u32(o + 4) || 1) : u8[o]);
+      }
+      tags[tag] = vals;
+    }
+    const g = (t, d) => (tags[t] && tags[t].length ? tags[t][0] : d);
+    const W = g(256, 0), H = g(257, 0), comp = g(259, 1), photo = g(262, 1), spp = g(277, 1), bps = g(258, 1);
+    const pred = g(317, 1), planar = g(284, 1), sfmt = g(339, 1), extra = g(338, 0), cmap = tags[320];
+    if (!W || !H) throw bad();
+    if (W * H > MAX_PIXELS) throw bad('TIFF 이미지가 너무 큽니다');
+    if (![1, 5, 8, 32946, 32773].includes(comp)) throw bad('이 TIFF의 압축 방식(JPEG 등)은 이 브라우저에서 열 수 없습니다');
+    const baseCh = { 0: 1, 1: 1, 2: 3, 3: 1, 5: 4 }[photo];
+    if (!baseCh || (planar === 2 && spp > 1) || sfmt !== 1 || ![1, 2, 4, 8, 16].includes(bps) || spp < baseCh
+      || (bps === 16 && photo === 3) || (bps < 8 && photo !== 0 && photo !== 1 && photo !== 3) || (photo === 3 && !cmap)) {
+      throw bad('이 TIFF 형식은 지원하지 않습니다');
+    }
+    const tiled = !!tags[322];
+    const tw = tiled ? g(322) : W, th = tiled ? g(323) : Math.min(g(278, H) || H, H);
+    const offs = tags[tiled ? 324 : 273] || [], cnts = tags[tiled ? 325 : 279] || [];
+    if (!offs.length) throw bad();
+    const rowBytes = Math.ceil((tw * spp * bps) / 8), need = rowBytes * th, across = Math.ceil(W / tw);
+    const maxv = (1 << Math.min(bps, 8)) - 1, nc = 1 << bps;
+    const alpha = spp > baseCh && (extra === 1 || extra === 2), assoc = extra === 1;
+    const out = new ImageData(W, H), o8 = out.data;
+    for (let k = 0; k < offs.length; k++) {
+      const x0 = tiled ? (k % across) * tw : 0, y0 = tiled ? Math.floor(k / across) * th : k * th;
+      if (y0 >= H) break;
+      let data = u8.subarray(offs[k], Math.min(u8.length, offs[k] + (cnts[k] ?? u8.length)));
+      if (comp === 5) data = lzwTiffDecode(data, need);
+      else if (comp === 8 || comp === 32946) data = await inflateZ(data);
+      else if (comp === 32773) data = unpackBits(data, need);
+      else data = data.slice(0, need);
+      if (pred === 2) undoPredictor(data, tw, th, spp, bps, rowBytes, le);
+      const get = bps === 8 ? (row, i) => data[row + i]
+        : bps === 16 ? (row, i) => data[row + i * 2 + (le ? 1 : 0)]
+          : (row, i) => { const bit = i * bps; return (data[row + (bit >> 3)] >> (8 - bps - (bit & 7))) & (nc - 1); };
+      const sc = (v) => (bps >= 8 ? v : Math.round((v * 255) / maxv));
+      for (let y = 0; y < th && y0 + y < H; y++) {
+        const row = y * rowBytes;
+        for (let x = 0; x < tw && x0 + x < W; x++) {
+          const b0 = x * spp, o = ((y0 + y) * W + x0 + x) * 4;
+          let r, gg, b, a = alpha ? sc(get(row, b0 + baseCh)) : 255;
+          if (photo === 2) { r = get(row, b0); gg = get(row, b0 + 1); b = get(row, b0 + 2); }
+          else if (photo === 3) { const i = get(row, b0); r = cmap[i] >> 8; gg = cmap[i + nc] >> 8; b = cmap[i + 2 * nc] >> 8; }
+          else if (photo === 5) {
+            const K = 255 - get(row, b0 + 3);
+            r = ((255 - get(row, b0)) * K) / 255; gg = ((255 - get(row, b0 + 1)) * K) / 255; b = ((255 - get(row, b0 + 2)) * K) / 255;
+          } else { r = gg = b = photo === 0 ? 255 - sc(get(row, b0)) : sc(get(row, b0)); }
+          if (assoc && a && a < 255) { r = (r * 255) / a; gg = (gg * 255) / a; b = (b * 255) / a; }
+          o8[o] = r; o8[o + 1] = gg; o8[o + 2] = b; o8[o + 3] = a;
+        }
+      }
+    }
+    const c = makeCanvas(W, H);
+    c.getContext('2d').putImageData(out, 0, 0);
+    return { src: c, w: W, h: H };
+  }
+  function lzwTiffDecode(src, need) {
+    if (src[0] === 0 && (src[1] & 1)) throw openError('오래된 방식의 TIFF LZW 압축은 지원하지 않습니다');
+    const out = new Uint8Array(need), pre = new Int16Array(4096), suf = new Uint8Array(4096), len = new Uint16Array(4096), first = new Uint8Array(4096);
+    for (let i = 0; i < 256; i++) { pre[i] = -1; suf[i] = i; len[i] = 1; first[i] = i; }
+    const total = src.length * 8;
+    let pos = 0, width = 9, next = 258, old = -1, op = 0;
+    const emit = (code) => {
+      let c = code;
+      for (let i = len[code] - 1; i >= 0; i--) { if (op + i < need) out[op + i] = suf[c]; c = pre[c]; }
+      op += len[code];
+    };
+    while (op < need && pos + width <= total) {
+      const byte = pos >> 3, sh = pos & 7;
+      const code = ((((src[byte] << 16) | ((src[byte + 1] || 0) << 8) | (src[byte + 2] || 0)) >>> (24 - sh - width)) & ((1 << width) - 1));
+      pos += width;
+      if (code === 257) break;
+      if (code === 256) { width = 9; next = 258; old = -1; continue; }
+      if (old < 0) { if (code > 255) break; emit(code); old = code; continue; }
+      if (code < next) {
+        emit(code);
+        if (next < 4096) { pre[next] = old; suf[next] = first[code]; len[next] = len[old] + 1; first[next] = first[old]; next++; }
+      } else if (code === next && next < 4096) {
+        pre[next] = old; suf[next] = first[old]; len[next] = len[old] + 1; first[next] = first[old]; next++;
+        emit(code);
+      } else break;
+      old = code;
+      if (next + 1 >= 1 << width && width < 12) width++;   // TIFF 는 한 칸 일찍 코드 길이를 늘림
+    }
+    return out;
+  }
+  function unpackBits(src, need) {
+    const out = new Uint8Array(need);
+    let i = 0, o = 0;
+    while (i < src.length && o < need) {
+      const n = (src[i++] << 24) >> 24;
+      if (n >= 0) { for (let k = 0; k <= n && o < need; k++) out[o++] = src[i++]; }
+      else if (n !== -128) { const v = src[i++]; for (let k = 0; k < 1 - n && o < need; k++) out[o++] = v; }
+    }
+    return out;
+  }
+  async function inflateZ(u8) {
+    if (typeof DecompressionStream !== 'function') throw openError('이 브라우저에서는 이 TIFF를 열 수 없습니다');
+    const s = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate'));
+    return new Uint8Array(await new Response(s).arrayBuffer());
+  }
+  function undoPredictor(d, w, h, spp, bps, rowBytes, le) {
+    for (let y = 0; y < h; y++) {
+      const r = y * rowBytes;
+      if (r + rowBytes > d.length) break;
+      if (bps === 8) { for (let i = spp; i < w * spp; i++) d[r + i] = (d[r + i] + d[r + i - spp]) & 255; }
+      else if (bps === 16) {
+        const rd = (i) => (le ? d[r + i * 2] | (d[r + i * 2 + 1] << 8) : (d[r + i * 2] << 8) | d[r + i * 2 + 1]);
+        for (let i = spp; i < w * spp; i++) {
+          const v = (rd(i) + rd(i - spp)) & 0xffff;
+          if (le) { d[r + i * 2] = v & 255; d[r + i * 2 + 1] = v >> 8; } else { d[r + i * 2] = v >> 8; d[r + i * 2 + 1] = v & 255; }
+        }
+      }
+    }
+  }
+
+  /* =========================================================
      이미지 불러오기
      ========================================================= */
   const dz = U.dropzone('#img-drop', addFiles, { paste: true });
@@ -121,16 +370,20 @@
       i++;
       await U.tick();
       try {
-        const img = await U.loadImage(f);
-        let w = img.naturalWidth || 1024, h = img.naturalHeight || 1024;
+        const im = await decodeImage(f);
+        let w = im.w, h = im.h;
+        if (!w || !h) throw openError('이미지 크기를 알 수 없습니다');
         const s = Math.min(1, MAX_SIDE / w, MAX_SIDE / h, Math.sqrt(MAX_PIXELS / (w * h)));
         const scaled = s < 1;
         if (s < 1) { w = Math.round(w * s); h = Math.round(h * s); U.toast(`${f.name}: 너무 커서 ${w}×${h}로 줄여서 열었습니다`); }
         const c = makeCanvas(w, h);
-        c.getContext('2d').drawImage(img, 0, 0, w, h);
-        added.push(newDoc(c, { name: f.name || 'image.png', type: f.type, size: f.size, file: f, scaled }));
-      } catch {
-        U.toast(`${f.name || '이미지'}: 열 수 없는 이미지입니다`, 'error');
+        const g = c.getContext('2d');
+        g.drawImage(im.src, 0, 0, w, h);
+        try { g.getImageData(0, 0, 1, 1); } catch { throw openError('이 이미지는 편집할 수 없습니다 (외부 요소 포함)'); }
+        if (im.note) U.toast(`${f.name}: ${im.note}`);
+        added.push(newDoc(c, { name: f.name || 'image.png', type: im.type || f.type, size: f.size, file: f, scaled }));
+      } catch (err) {
+        U.toast(`${f.name || '이미지'}: ${err?.userMessage || '열 수 없는 이미지입니다'}`, 'error', 4600);
       }
     }
     if (prog) { if (added.length) prog.done(`${added.length}장 열었습니다`); else prog.fail('열 수 있는 이미지가 없습니다'); }
@@ -168,7 +421,7 @@
   }));
   ['dragleave', 'drop'].forEach((ev) => wrap.addEventListener(ev, () => wrap.classList.remove('is-drop')));
   wrap.addEventListener('drop', (e) => {
-    const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type.startsWith('image/'));
+    const files = Array.from(e.dataTransfer?.files || []).filter(isImageFile);
     if (!files.length) return;
     e.preventDefault();
     addFiles(files);
@@ -266,7 +519,7 @@
 
   function updateInfo() {
     if (!cur) { infoEl.textContent = ''; return; }
-    const t = (cur.origType || '').replace('image/', '').replace('jpeg', 'jpg').replace('x-icon', 'ico').replace('vnd.microsoft.icon', 'ico').toUpperCase();
+    const t = (cur.origType || '').replace('image/', '').replace('jpeg', 'jpg').replace('x-icon', 'ico').replace('vnd.microsoft.icon', 'ico').replace('svg+xml', 'svg').toUpperCase();
     const parts = [cur.name, `${imgW()} × ${imgH()}px`];
     if (cur.origSize) parts.push(`${t} ${U.fmtBytes(cur.origSize)}`);
     if (cur.undo.length) parts.push('편집됨');
@@ -1681,12 +1934,18 @@
     { id: 'jpg', label: 'JPG', mime: 'image/jpeg', ext: 'jpg', lossy: true, alpha: false },
     { id: 'webp', label: 'WebP', mime: 'image/webp', ext: 'webp', lossy: true, alpha: true },
     { id: 'avif', label: 'AVIF', mime: 'image/avif', ext: 'avif', lossy: true, alpha: true },
-    { id: 'ico', label: 'ICO', mime: 'image/x-icon', ext: 'ico', lossy: false, alpha: true },
+    { id: 'gif', label: 'GIF', mime: 'image/gif', ext: 'gif', lossy: false, alpha: true },
+    { id: 'tiff', label: 'TIFF', mime: 'image/tiff', ext: 'tif', lossy: false, alpha: true },
     { id: 'bmp', label: 'BMP', mime: 'image/bmp', ext: 'bmp', lossy: false, alpha: false },
+    { id: 'ico', label: 'ICO', mime: 'image/x-icon', ext: 'ico', lossy: false, alpha: true },
+    { id: 'svg', label: 'SVG', mime: 'image/svg+xml', ext: 'svg', lossy: false, alpha: true },
   ];
+  // SVG 는 안에 담는 이미지(PNG/JPG)에 따라 품질 · 투명도가 달라짐
+  const lossyOf = (f, o) => (f.id === 'svg' ? o.svgEmbed === 'jpg' : f.lossy);
+  const alphaOf = (f, o) => (f.id === 'svg' ? o.svgEmbed !== 'jpg' : f.alpha);
   const FMT = Object.fromEntries(FORMATS.map((f) => [f.id, f]));
   const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
-  const supported = { png: true, jpg: true, ico: true, bmp: true, webp: false, avif: false };
+  const supported = { png: true, jpg: true, ico: true, bmp: true, gif: true, tiff: true, svg: true, webp: false, avif: false };
   // 브라우저가 실제로 인코딩할 수 있는 형식만 (1×1 캔버스로 확인)
   const detectFormats = (async () => {
     const c = makeCanvas(1, 1);
@@ -1699,9 +1958,9 @@
   })();
   const MIME_TO_FMT = {
     'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/avif': 'avif',
-    'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico', 'image/bmp': 'bmp',
+    'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico', 'image/bmp': 'bmp', 'image/gif': 'gif', 'image/tiff': 'tiff',
   };
-  const save = { fmt: null, userFmt: false, q: 85, sizeMode: 'orig', width: 0, pct: 50, target: '', bg: '#ffffff', ico: [16, 32, 48, 256] };
+  const save = { fmt: null, userFmt: false, q: 85, sizeMode: 'orig', width: 0, pct: 50, target: '', bg: '#ffffff', ico: [16, 32, 48, 256], gifColors: 256, gifDither: true, svgEmbed: 'png' };
 
   function defaultFmt(d) {
     if (save.userFmt && save.fmt && supported[save.fmt]) return save.fmt;
@@ -1783,7 +2042,218 @@
     return new Blob([buf], { type: 'image/x-icon' });
   }
 
-  const blobOf = (c, f, q) => (f.id === 'bmp' ? Promise.resolve(encodeBmp(c)) : U.canvasToBlob(c, f.mime, f.lossy ? q : undefined));
+  /* ---------- LZW (GIF · TIFF 공용 사전: (앞 코드 << 8 | 다음 바이트) → 세대 << 12 | 코드) ---------- */
+  let lzwDict = null, lzwGen = 0;
+  function lzwTable() {
+    if (!lzwDict) lzwDict = new Uint32Array(4096 * 256);
+    if (++lzwGen >= 1 << 20) { lzwDict.fill(0); lzwGen = 1; }
+    return lzwDict;
+  }
+  /** 늘어나는 바이트 버퍼 */
+  function byteSink(cap = 1 << 16) {
+    let buf = new Uint8Array(cap), n = 0;
+    return {
+      push(v) { if (n === buf.length) { const nb = new Uint8Array(buf.length * 2); nb.set(buf); buf = nb; } buf[n++] = v; },
+      bytes: () => buf.subarray(0, n),
+    };
+  }
+  /** TIFF LZW (MSB 먼저 · 한 칸 일찍 코드 길이 늘림 · libtiff 와 같은 규칙) */
+  function lzwTiffEncode(src) {
+    const dict = lzwTable(), out = byteSink(Math.max(1024, src.length >> 1));
+    let acc = 0, nb = 0, width = 9, next = 258;
+    const put = (code) => { acc = (acc << width) | code; nb += width; while (nb >= 8) { nb -= 8; out.push((acc >>> nb) & 255); } acc &= (1 << nb) - 1; };
+    put(256);
+    if (src.length) {
+      let w = src[0];
+      for (let i = 1; i < src.length; i++) {
+        const k = src[i], key = (w << 8) | k, v = dict[key];
+        if (v >>> 12 === lzwGen) { w = v & 4095; continue; }
+        put(w);
+        dict[key] = (lzwGen << 12) | next++;
+        if (next === 4094) { put(256); next = 258; width = 9; lzwTable(); } else if (next > (1 << width) - 1) width++;
+        w = k;
+      }
+      put(w);
+      next++;
+      if (next === 4094) { put(256); width = 9; } else if (next > (1 << width) - 1) width++;
+    }
+    put(257);
+    if (nb > 0) out.push((acc << (8 - nb)) & 255);
+    return out.bytes().slice();
+  }
+  /** GIF LZW (LSB 먼저) */
+  function lzwGifEncode(idx, minSize, sink) {
+    const dict = lzwTable(), clear = 1 << minSize, eoi = clear + 1;
+    let size = minSize + 1, next = eoi + 1, acc = 0, nb = 0;
+    const put = (code) => { acc |= code << nb; nb += size; while (nb >= 8) { sink.push(acc & 255); acc >>>= 8; nb -= 8; } };
+    put(clear);
+    let w = idx[0];
+    for (let i = 1; i < idx.length; i++) {
+      const k = idx[i], key = (w << 8) | k, v = dict[key];
+      if (v >>> 12 === lzwGen) { w = v & 4095; continue; }
+      put(w);
+      if (next === 4096) { put(clear); next = eoi + 1; size = minSize + 1; lzwTable(); } else {
+        if (next >= 1 << size) size++;
+        dict[key] = (lzwGen << 12) | next++;
+      }
+      w = k;
+    }
+    put(w);
+    put(eoi);
+    if (nb > 0) sink.push(acc & 255);
+  }
+
+  /* ---------- GIF (한 장 · 최대 256색 · 반투명은 50% 기준으로 투명/불투명) ---------- */
+  function encodeGif(c, maxColors = 256, dither = true) {
+    const w = c.width, h = c.height, px = c.getContext('2d').getImageData(0, 0, w, h).data, N = w * h;
+    let nT = 0;
+    for (let i = 3; i < px.length; i += 4) if (px[i] < 128) nT++;
+    const hasT = nT > 0, cap = Math.max(2, Math.min(256, maxColors) - (hasT ? 1 : 0));
+    // 불투명한 픽셀만 모은 배열 (색 고르기용)
+    const solid = new Uint8ClampedArray((N - nT) * 4);
+    for (let i = 0, j = 0; i < px.length; i += 4) if (px[i + 3] >= 128) { solid[j] = px[i]; solid[j + 1] = px[i + 1]; solid[j + 2] = px[i + 2]; solid[j + 3] = 255; j += 4; }
+    // 색이 cap 개 이하면 그대로(무손실), 아니면 색 줄이기
+    let exact = new Map();
+    const s32 = new Uint32Array(solid.buffer);
+    for (let i = 0; i < s32.length && exact; i++) if (!exact.has(s32[i])) { if (exact.size >= cap) exact = null; else exact.set(s32[i], exact.size); }
+    let pal;   // ABGR
+    const idx = new Uint8Array(N);
+    const tIdx = hasT ? 0 : -1, off = hasT ? 1 : 0;
+    if (exact) {
+      pal = Uint32Array.from(exact.keys());
+      for (let i = 0, j = 0; i < N; i++) idx[i] = px[i * 4 + 3] < 128 ? tIdx : exact.get(s32[j++]) + off;
+    } else if (solid.length) {
+      const qz = quantize(solid, cap);
+      pal = qz.colors;
+      if (!dither) {
+        for (let i = 0, j = 0; i < N; i++) idx[i] = px[i * 4 + 3] < 128 ? tIdx : qz.idx[j++] + off;
+      } else {
+        // Floyd–Steinberg (가까운 색 찾기는 6비트 칸 단위로 기억)
+        const cache = new Int16Array(1 << 18).fill(-1), P = pal.length;
+        const pr = new Float32Array(P), pg = new Float32Array(P), pb = new Float32Array(P);
+        for (let j = 0; j < P; j++) { pr[j] = pal[j] & 255; pg[j] = (pal[j] >>> 8) & 255; pb[j] = (pal[j] >>> 16) & 255; }
+        const near = (r, g, b) => {
+          const key = ((r >> 2) << 12) | ((g >> 2) << 6) | (b >> 2);
+          let k = cache[key];
+          if (k >= 0) return k;
+          let bd = Infinity;
+          for (let j = 0; j < P; j++) { const dr = r - pr[j], dg = g - pg[j], db = b - pb[j], d = dr * dr * 3 + dg * dg * 4 + db * db * 2; if (d < bd) { bd = d; k = j; } }
+          cache[key] = k;
+          return k;
+        };
+        let e0 = new Float32Array((w + 2) * 3), e1 = new Float32Array((w + 2) * 3);
+        for (let y = 0; y < h; y++) {
+          e1.fill(0);
+          for (let x = 0; x < w; x++) {
+            const i = y * w + x, p = i * 4;
+            if (px[p + 3] < 128) { idx[i] = tIdx; continue; }
+            const e = (x + 1) * 3;
+            const r = Math.min(255, Math.max(0, px[p] + e0[e])), g = Math.min(255, Math.max(0, px[p + 1] + e0[e + 1])), b = Math.min(255, Math.max(0, px[p + 2] + e0[e + 2]));
+            const k = near(r | 0, g | 0, b | 0);
+            idx[i] = k + off;
+            const er = r - pr[k], eg = g - pg[k], eb = b - pb[k];
+            e0[e + 3] += er * 7 / 16; e0[e + 4] += eg * 7 / 16; e0[e + 5] += eb * 7 / 16;
+            e1[e - 3] += er * 3 / 16; e1[e - 2] += eg * 3 / 16; e1[e - 1] += eb * 3 / 16;
+            e1[e] += er * 5 / 16; e1[e + 1] += eg * 5 / 16; e1[e + 2] += eb * 5 / 16;
+            e1[e + 3] += er / 16; e1[e + 4] += eg / 16; e1[e + 5] += eb / 16;
+          }
+          [e0, e1] = [e1, e0];
+        }
+      }
+    } else pal = new Uint32Array(0);
+    const total = pal.length + off;
+    let bits = 1;
+    while (1 << bits < total) bits++;
+    const tableSize = 1 << bits, minSize = Math.max(2, bits);
+    const out = byteSink(Math.max(4096, N >> 1));
+    const put = (...b) => b.forEach((v) => out.push(v));
+    const u16 = (v) => put(v & 255, (v >> 8) & 255);
+    put(...'GIF89a'.split('').map((ch) => ch.charCodeAt(0)));
+    u16(w); u16(h); put(0xf0 | (bits - 1), 0, 0);
+    for (let j = 0; j < tableSize; j++) {
+      const k = j - off;
+      if (k >= 0 && k < pal.length) put(pal[k] & 255, (pal[k] >>> 8) & 255, (pal[k] >>> 16) & 255); else put(0, 0, 0);
+    }
+    if (hasT) put(0x21, 0xf9, 4, 1, 0, 0, tIdx, 0);
+    put(0x2c); u16(0); u16(0); u16(w); u16(h); put(0);
+    put(minSize);
+    const data = byteSink(Math.max(4096, N >> 1));
+    lzwGifEncode(idx, minSize, data);
+    const d = data.bytes();
+    for (let i = 0; i < d.length; i += 255) { const n = Math.min(255, d.length - i); out.push(n); for (let j = 0; j < n; j++) out.push(d[i + j]); }
+    put(0, 0x3b);
+    return new Blob([out.bytes().slice()], { type: 'image/gif' });
+  }
+
+  /* ---------- TIFF (RGB/RGBA 8비트 · LZW + 가로 예측 · 무손실) ---------- */
+  function encodeTiff(c) {
+    const w = c.width, h = c.height, px = c.getContext('2d').getImageData(0, 0, w, h).data;
+    let opaque = true;
+    for (let i = 3; i < px.length; i += 4) if (px[i] !== 255) { opaque = false; break; }
+    const spp = opaque ? 3 : 4, rowBytes = w * spp, rps = Math.max(1, Math.min(h, Math.floor(65536 / rowBytes)));
+    const strips = [];
+    for (let y0 = 0; y0 < h; y0 += rps) {
+      const rows = Math.min(rps, h - y0), raw = new Uint8Array(rowBytes * rows);
+      for (let y = 0; y < rows; y++) {
+        const s = (y0 + y) * w * 4, d = y * rowBytes;
+        for (let x = 0; x < w; x++) {
+          for (let k = 0; k < spp; k++) raw[d + x * spp + k] = x ? px[s + x * 4 + k] - px[s + (x - 1) * 4 + k] : px[s + k];
+        }
+      }
+      strips.push(lzwTiffEncode(raw));
+    }
+    const stripOffs = strips.map(() => 0);
+    // [태그, 형식(3 SHORT · 4 LONG · 5 RATIONAL), 값]
+    const entries = [
+      [256, 4, [w]], [257, 4, [h]], [258, 3, Array(spp).fill(8)], [259, 3, [5]], [262, 3, [2]],
+      [273, 4, stripOffs], [277, 3, [spp]], [278, 4, [rps]], [279, 4, strips.map((s) => s.length)],
+      [282, 5, [72, 1]], [283, 5, [72, 1]], [284, 3, [1]], [296, 3, [2]], [317, 3, [2]],
+      ...(spp === 4 ? [[338, 3, [2]]] : []),
+    ];
+    const TS = { 3: 2, 4: 4, 5: 8 };
+    let at = 8 + 2 + entries.length * 12 + 4;
+    const laid = entries.map(([tag, type, vals]) => {
+      const count = type === 5 ? vals.length / 2 : vals.length, bytes = count * TS[type];
+      if (bytes <= 4) return { tag, type, vals, count, off: -1 };
+      const off = at;
+      at += bytes + (bytes & 1);
+      return { tag, type, vals, count, off };
+    });
+    strips.forEach((s, i) => { stripOffs[i] = at; at += s.length; });
+    const buf = new ArrayBuffer(at), dv = new DataView(buf), u8 = new Uint8Array(buf);
+    u8[0] = 0x49; u8[1] = 0x49; dv.setUint16(2, 42, true); dv.setUint32(4, 8, true);
+    dv.setUint16(8, laid.length, true);
+    laid.forEach((e, i) => {
+      const p = 10 + i * 12;
+      dv.setUint16(p, e.tag, true); dv.setUint16(p + 2, e.type, true); dv.setUint32(p + 4, e.count, true);
+      const base = e.off < 0 ? p + 8 : e.off;
+      if (e.off >= 0) dv.setUint32(p + 8, e.off, true);
+      e.vals.forEach((v, j) => { if (e.type === 3) dv.setUint16(base + j * 2, v, true); else dv.setUint32(base + j * 4, v, true); });
+    });
+    dv.setUint32(10 + laid.length * 12, 0, true);
+    strips.forEach((s, i) => u8.set(s, stripOffs[i]));
+    return new Blob([buf], { type: 'image/tiff' });
+  }
+
+  /* ---------- SVG (이미지를 그대로 담은 SVG — 벡터로 바꾸는 것은 아님) ---------- */
+  async function encodeSvg(c, embed, q) {
+    const inner = await U.canvasToBlob(c, embed === 'jpg' ? 'image/jpeg' : 'image/png', embed === 'jpg' ? q : undefined);
+    const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(inner); });
+    const w = c.width, h = c.height;
+    const text = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">\n`
+      + `<image width="${w}" height="${h}" preserveAspectRatio="none" xlink:href="${url}"/>\n</svg>\n`;
+    return new Blob([text], { type: 'image/svg+xml' });
+  }
+
+  async function blobOf(c, f, q, o = save) {
+    switch (f.id) {
+      case 'bmp': return encodeBmp(c);
+      case 'gif': return encodeGif(c, o.gifColors, o.gifDither);
+      case 'tiff': return encodeTiff(c);
+      case 'svg': return encodeSvg(c, o.svgEmbed, q);
+      default: return U.canvasToBlob(c, f.mime, f.lossy ? q : undefined);
+    }
+  }
 
   /**
    * 개체까지 합친 캔버스(src)를 설정대로 인코딩. → { blob, w, h, q, missed }
@@ -1797,35 +2267,35 @@
       return { blob, w: m, h: m };
     }
     let { w, h } = outSize(src.width, src.height, o);
-    const bg = f.alpha ? null : o.bg;
+    const lossy = lossyOf(f, o), bg = alphaOf(f, o) ? null : o.bg;
     const q0 = clamp(o.q, 5, 100) / 100;
     const target = o.target > 0 && f.id !== 'bmp' ? o.target * 1024 : 0;
     if (!target) {
       const c = resized(src, w, h, bg);
-      return { blob: await blobOf(c, f, q0), w, h, q: f.lossy ? q0 : null };
+      return { blob: await blobOf(c, f, q0, o), w, h, q: lossy ? q0 : null };
     }
     let last = null;
     for (let round = 0; round < 8; round++) {
       const c = resized(src, w, h, bg);
       let factor;
-      if (f.lossy) {
-        const top = await blobOf(c, f, q0);
+      if (lossy) {
+        const top = await blobOf(c, f, q0, o);
         if (top.size <= target) return { blob: top, w, h, q: q0 };
-        const lowQ = 0.05, low = await blobOf(c, f, lowQ);
+        const lowQ = 0.05, low = await blobOf(c, f, lowQ, o);
         if (low.size <= target) {
           let lo = lowQ, hi = q0, best = low, bestQ = lowQ;
           for (let i = 0; i < 7; i++) {
-            const mid = (lo + hi) / 2, b = await blobOf(c, f, mid);
+            const mid = (lo + hi) / 2, b = await blobOf(c, f, mid, o);
             if (b.size <= target) { best = b; bestQ = mid; lo = mid; } else hi = mid;
           }
           return { blob: best, w, h, q: bestQ };
         }
         last = { blob: low, w, h, q: lowQ };
         // 가장 낮은 품질로도 크면 크기를 줄임 — 중간 품질(0.6)이 목표에 맞을 만큼
-        const mid = q0 > 0.6 ? await blobOf(c, f, 0.6) : top;
+        const mid = q0 > 0.6 ? await blobOf(c, f, 0.6, o) : top;
         factor = Math.sqrt(target / mid.size) * 0.95;
       } else {
-        const b = await blobOf(c, f);
+        const b = await blobOf(c, f, undefined, o);
         if (b.size <= target) return { blob: b, w, h };
         last = { blob: b, w, h };
         factor = Math.sqrt(target / b.size) * 0.92;
@@ -1901,8 +2371,19 @@
     body.className = 'sv-form';
     body.innerHTML = `
       <div class="field"><span class="field-label">형식</span>
-        <div class="seg" id="sv-fmt">${FORMATS.filter((f) => supported[f.id]).map((f) => `<button type="button" data-v="${f.id}">${f.label}</button>`).join('')}</div>
+        <div class="seg" id="sv-fmt">${FORMATS.filter((f) => supported[f.id])
+          .map((f) => `<button type="button" data-v="${f.id}">${f.label}</button>`).join('')}</div>
       </div>
+      <div class="field" data-sv="gif"><span class="field-label">색 수</span>
+        <div class="field-row sv-gif">
+          <select class="select" id="sv-gif-colors">${[256, 128, 64, 32, 16].map((n) => `<option value="${n}">${n}색</option>`).join('')}</select>
+          <label class="check"><input type="checkbox" id="sv-gif-dither"> 디더링 (사진 · 그라데이션을 부드럽게)</label>
+        </div>
+        <span class="hint">GIF는 최대 256색입니다. 색이 많은 사진은 거칠어 보일 수 있고, 반투명한 부분은 투명 · 불투명 중 하나가 됩니다.</span></div>
+      <div class="field" data-sv="svg"><span class="field-label">SVG 안에 담을 이미지</span>
+        <div class="seg" id="sv-svg"><button type="button" data-v="png">PNG (화질 그대로)</button><button type="button" data-v="jpg">JPG (용량 작게)</button></div>
+        <span class="hint">이미지를 그대로 담은 SVG입니다. 선 · 도형(벡터)으로 바뀌지는 않습니다.</span></div>
+      <p class="hint" data-sv="tiff">TIFF는 화질 손실 없는 LZW 압축으로 저장합니다.</p>
       <div class="field" data-sv="q"><label for="sv-q">품질 <strong id="sv-q-val"></strong></label>
         <input type="range" id="sv-q" min="5" max="100" step="1"></div>
       <div class="grid-2" data-sv="size-row">
@@ -1931,7 +2412,10 @@
     const el = {
       fmt: q('#sv-fmt'), q: q('#sv-q'), qVal: q('#sv-q-val'), size: q('#sv-size'), sizeVal: q('#sv-size-val'),
       target: q('#sv-target'), ico: q('#sv-ico'), bg: q('#sv-bg'), name: q('#sv-name'), ext: q('#sv-ext'), est: q('#sv-est'),
+      gifColors: q('#sv-gif-colors'), gifDither: q('#sv-gif-dither'), svg: q('#sv-svg'),
     };
+    el.gifColors.value = String(save.gifColors);
+    el.gifDither.checked = save.gifDither;
     el.q.value = save.q;
     el.size.value = save.sizeMode;
     el.target.value = save.target;
@@ -1943,17 +2427,23 @@
       fmt: save.fmt, q: Number(el.q.value), sizeMode: el.size.value,
       width: U.num(el.sizeVal.value), pct: U.num(el.sizeVal.value), target: U.num(el.target.value) || 0,
       bg: el.bg.value, ico: $$('input:checked', el.ico).map((cb) => Number(cb.value)),
+      gifColors: Number(el.gifColors.value) || 256, gifDither: el.gifDither.checked, svgEmbed: save.svgEmbed,
     });
     function syncForm() {
       const f = FMT[save.fmt];
       $$('button', el.fmt).forEach((b) => b.classList.toggle('active', b.dataset.v === save.fmt));
+      $$('button', el.svg).forEach((b) => b.classList.toggle('active', b.dataset.v === save.svgEmbed));
       el.qVal.textContent = el.q.value;
       const show = (key, on) => { q(`[data-sv="${key}"]`).hidden = !on; };
-      show('q', f.lossy);
+      const o = { svgEmbed: save.svgEmbed };
+      show('q', lossyOf(f, o));
       show('size-row', f.id !== 'ico');
       show('target', f.id !== 'bmp');
       show('ico', f.id === 'ico');
-      show('bg', !f.alpha);
+      show('gif', f.id === 'gif');
+      show('svg', f.id === 'svg');
+      show('tiff', f.id === 'tiff');
+      show('bg', !alphaOf(f, o));
       el.sizeVal.hidden = el.size.value === 'orig';
       el.ext.textContent = `.${f.ext}`;
     }
@@ -1984,7 +2474,7 @@
           const diff = (r.blob.size - d.origSize) / d.origSize;
           parts.push(`<span>원본 ${U.fmtBytes(d.origSize)} 대비 <span class="${diff <= 0 ? 'down' : 'up'}">${diff <= 0 ? '−' : '+'}${Math.abs(diff * 100).toFixed(diff > -0.1 && diff < 0.1 ? 1 : 0)}%</span></span>`);
         }
-        parts.push(`<span class="faint">${save.fmt === 'ico' ? `${opts().ico.length}가지 크기` : `${r.w} × ${r.h}px`}${r.q != null && FMT[save.fmt].lossy ? ` · 품질 ${Math.round(r.q * 100)}` : ''}</span>`);
+        parts.push(`<span class="faint">${save.fmt === 'ico' ? `${opts().ico.length}가지 크기` : `${r.w} × ${r.h}px`}${r.q != null && lossyOf(FMT[save.fmt], save) ? ` · 품질 ${Math.round(r.q * 100)}` : ''}</span>`);
         if (r.missed) parts.push('<span class="warn">목표 용량까지 줄이지 못했습니다</span>');
         el.est.innerHTML = parts.join('');
       } catch (e) {
@@ -1997,18 +2487,27 @@
     function remember() {
       const o = opts();
       save.q = o.q; save.sizeMode = o.sizeMode; save.target = el.target.value; save.bg = o.bg; save.ico = o.ico;
+      save.gifColors = o.gifColors; save.gifDither = o.gifDither;
       if (o.sizeMode === 'width' && o.width > 0) save.width = o.width;
       if (o.sizeMode === 'pct' && o.pct > 0) save.pct = o.pct;
     }
 
     el.fmt.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-v]');
-      if (!b) return;
+      if (!b || b.disabled) return;
       save.fmt = b.dataset.v;
       save.userFmt = true;
       syncForm();
       schedule();
     });
+    el.svg.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-v]');
+      if (!b) return;
+      save.svgEmbed = b.dataset.v;
+      syncForm();
+      schedule();
+    });
+    [el.gifColors, el.gifDither].forEach((x) => x.addEventListener('change', schedule));
     [el.q, el.sizeVal, el.target, el.bg].forEach((x) => x.addEventListener('input', () => { syncForm(); schedule(); }));
     el.ico.addEventListener('change', schedule);
 
@@ -2063,7 +2562,7 @@
   const cp = { mode: 'auto', fmt: 'same', target: 0 };
   let cpRun = 0;
   const STALE = Symbol('stale');
-  const FMT_LABEL = { jpg: 'JPG', png: 'PNG', webp: 'WebP', gif: 'GIF', bmp: 'BMP', ico: 'ICO', avif: 'AVIF', svg: 'SVG' };
+  const FMT_LABEL = { jpg: 'JPG', png: 'PNG', webp: 'WebP', gif: 'GIF', bmp: 'BMP', ico: 'ICO', avif: 'AVIF', svg: 'SVG', tiff: 'TIFF' };
   const origFmtOf = (d) => MIME_TO_FMT[d.origType] || (d.origType === 'image/gif' ? 'gif' : d.origType === 'image/svg+xml' ? 'svg' : null);
   // 원본 파일을 그대로 쓸 수 있는 상태인지 (편집 · 축소 없음)
   const pristine = (d) => !!d.file && !d.scaled && d.base === d.origBase && !d.objects.some((o) => !o.hidden);
@@ -2411,8 +2910,8 @@
     return new Blob([u8.subarray(0, 8), ...keep.map((c) => u8.subarray(c.a, c.b))], { type: 'image/png' });
   }
   /** 움직이는 이미지(GIF · APNG · WebP)인지 — 다시 만들면 첫 장면만 남으므로 건드리지 않음 */
-  async function isAnimated(file) {
-    const t = file.type;
+  async function isAnimated(file, type = file.type) {
+    const t = type;
     if (t === 'image/gif') {
       const u8 = new Uint8Array(await file.arrayBuffer());
       let n = 0;
@@ -2519,7 +3018,7 @@
   async function compressDoc(d, o, alive, onFrac) {
     const pr = pristine(d), file = pr ? d.file : null, of = origFmtOf(d);
     const fmtOk = o.fmt === 'same' || o.fmt === 'best' || o.fmt === of;   // 원본 형식 그대로 둬도 되는지
-    if (file && await isAnimated(file)) return { blob: file, kept: true, note: '움직이는 이미지라 그대로 두었습니다' };
+    if (file && await isAnimated(file, d.origType)) return { blob: file, kept: true, note: '움직이는 이미지라 그대로 두었습니다' };
     let src = flatten(d);
     const W = src.width, H = src.height;
     let px = pixelsOf(src), info = analyze(px);
@@ -2600,7 +3099,8 @@
     let refPx = null;
     const exact = async (b) => {
       if (!file) return true;   // 편집한 이미지: 지금 화면의 픽셀을 그대로 담았으면 무손실
-      refPx ||= await decodePixels(file, W, H);
+      // 브라우저가 직접 못 여는 원본(TIFF · SVG)은 이 페이지가 연 픽셀이 곧 원본
+      refPx ||= await decodePixels(file, W, H).catch(() => null) || px;
       return samePixels(refPx, await decodePixels(b, W, H));
     };
     for (const f of fmts) {

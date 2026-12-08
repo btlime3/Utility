@@ -126,6 +126,9 @@
 .sv-form { display: flex; flex-direction: column; gap: 16px; }
 .sv-form .seg { flex-wrap: wrap; }
 .sv-form .seg button { min-width: 58px; justify-content: center; }
+.sv-form .seg button:disabled { opacity: .4; cursor: not-allowed; }
+.sv-form .sv-gif { flex-wrap: wrap; gap: 12px; }
+.sv-form .sv-gif .select { width: auto; }
 .sv-ico { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .sv-name .input { padding-right: 58px; }
 .sv-est {

@@ -4,7 +4,7 @@
 {% block app %}
 <!-- 시작: 이미지 열기 -->
 <section class="img-start" id="img-start">
-  {{ dropzone('img-drop', accept='image/*', multiple=true, title='이미지를 끌어다 놓거나 클릭해서 선택하세요', hint='여러 장 가능 · Ctrl+V로 붙여넣기 · JPG, PNG, WebP, GIF, BMP, ICO, SVG') }}
+  {{ dropzone('img-drop', accept='image/*,.jpg,.jpeg,.jfif,.png,.apng,.webp,.avif,.gif,.bmp,.dib,.ico,.cur,.svg,.tif,.tiff,.heic,.heif', multiple=true, title='이미지를 끌어다 놓거나 클릭해서 선택하세요', hint='여러 장 가능 · Ctrl+V로 붙여넣기 · JPG, PNG, WebP, AVIF, GIF, BMP, ICO, TIFF, SVG') }}
   <div class="img-blank">
     <span class="muted small">또는</span>
     <input class="input" type="number" id="blank-w" value="1200" min="16" max="8000" aria-label="빈 캔버스 너비">
