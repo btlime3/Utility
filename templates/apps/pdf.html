@@ -9,6 +9,7 @@
       <button class="tab" data-tab="extract"><span data-icon="file-out"></span>페이지 추출</button>
       <button class="tab" data-tab="images"><span data-icon="images"></span>이미지로 저장</button>
       <button class="tab" data-tab="protect"><span data-icon="lock"></span>암호 걸기</button>
+      <button class="tab" data-tab="unlock"><span data-icon="lock-open"></span>암호 풀기</button>
       <button class="tab" data-tab="convert"><span data-icon="cat-pdf"></span>문서로 변환</button>
     </div>
     <span class="spacer"></span>
@@ -126,6 +127,25 @@
     <button type="button" class="btn btn-primary" id="pw-prot-run"><span data-icon="lock"></span>암호 걸어 저장</button>
   </div>
 
+  <!-- 암호 풀기 -->
+  <div class="toolbar-row" data-panel="unlock" hidden>
+    <form class="tb-group pw-ul-form" id="pw-ul-form" autocomplete="off">
+      <label class="tb-label" for="pw-ul-pw">암호</label>
+      <span class="pw-pass">
+        <input class="input pw-pw" type="password" id="pw-ul-pw" placeholder="PDF 열기 암호" autocomplete="off" spellcheck="false">
+        <button type="button" class="pw-eye" id="pw-ul-eye" title="암호 보기" aria-label="암호 보기" aria-pressed="false"><span data-icon="eye"></span></button>
+      </span>
+      <button type="submit" class="btn btn-sm" id="pw-ul-open">열기</button>
+    </form>
+    <span class="tb-sep"></span>
+    <label class="tb-label" for="pw-ul-name">파일 이름</label>
+    <input class="input pw-name" id="pw-ul-name" placeholder="unlocked.pdf" spellcheck="false" autocomplete="off">
+    <span class="hint pw-ul-hint" title="페이지를 회전·삭제·이동했다면 보이는 그대로 저장합니다.">책갈피·링크까지 원본 그대로, 암호만 없앤 PDF로 저장합니다</span>
+    <span class="spacer"></span>
+    <span class="pw-status" id="pw-ul-status"></span>
+    <button type="button" class="btn btn-primary" id="pw-ul-run"><span data-icon="lock-open"></span><span class="lbl">암호 풀어 저장</span></button>
+  </div>
+
   <!-- 문서로 변환 (DOCX · HWPX) -->
   <div class="toolbar-row" data-panel="convert" hidden>
     <span class="tb-label">형식</span>
@@ -174,10 +194,12 @@
           <span class="spacer"></span>
           <button type="button" class="ibtn" id="pw-pv-rot-l" title="이 페이지를 왼쪽으로 회전" aria-label="이 페이지를 왼쪽으로 회전"><span data-icon="rotate-ccw"></span></button>
           <button type="button" class="ibtn" id="pw-pv-rot-r" title="이 페이지를 오른쪽으로 회전" aria-label="이 페이지를 오른쪽으로 회전"><span data-icon="rotate-cw"></span></button>
+          <button type="button" class="ibtn" id="pw-pv-zoom" title="화면 가운데에 크게 보기 (Enter)" aria-label="크게 보기"><span data-icon="maximize"></span></button>
         </div>
       </div>
-      <div class="pw-pv-stage" id="pw-pv-stage"><p class="pw-pv-empty">페이지를 클릭하면 여기에 크게 보입니다</p></div>
+      <div class="pw-pv-stage" id="pw-pv-stage" title="클릭하면 화면 가운데에 크게 봅니다"><p class="pw-pv-empty">페이지를 클릭하면 여기에 크게 보입니다</p></div>
     </div>
+    <div class="pw-resize" id="pw-resize" role="separator" aria-orientation="vertical" aria-label="왼쪽 패널 너비 조절" title="끌어서 너비 조절 · 두 번 클릭하면 원래대로"></div>
   </aside>
 
   <div class="pw-main">
@@ -195,6 +217,22 @@
     </div>
   </div>
 </section>
+
+<!-- 페이지 크게 보기 (화면 가운데) -->
+<div class="pw-lb" id="pw-lb" role="dialog" aria-modal="true" aria-label="페이지 크게 보기" hidden>
+  <div class="pw-lb-bar">
+    <div class="pw-lb-title" id="pw-lb-title"></div>
+    <span class="pw-lb-pos" id="pw-lb-pos"></span>
+    <span class="tb-sep"></span>
+    <button type="button" class="ibtn" id="pw-lb-rot-l" title="왼쪽으로 회전" aria-label="왼쪽으로 회전"><span data-icon="rotate-ccw"></span></button>
+    <button type="button" class="ibtn" id="pw-lb-rot-r" title="오른쪽으로 회전" aria-label="오른쪽으로 회전"><span data-icon="rotate-cw"></span></button>
+    <button type="button" class="ibtn" id="pw-lb-fit" title="폭에 맞춰 크게 (Z)" aria-label="폭에 맞춰 크게" aria-pressed="false"><span data-icon="zoom-in"></span></button>
+    <button type="button" class="ibtn" id="pw-lb-close" title="닫기 (Esc)" aria-label="닫기"><span data-icon="x"></span></button>
+  </div>
+  <div class="pw-lb-view" id="pw-lb-view"></div>
+  <button type="button" class="pw-lb-nav prev" id="pw-lb-prev" title="이전 페이지 (←)" aria-label="이전 페이지"><span data-icon="chevron-left"></span></button>
+  <button type="button" class="pw-lb-nav next" id="pw-lb-next" title="다음 페이지 (→)" aria-label="다음 페이지"><span data-icon="chevron-right"></span></button>
+</div>
 
 <div class="pw-drop-overlay" id="pw-overlay" hidden><div><span data-icon="file-plus"></span> 놓으면 추가됩니다</div></div>
 {% endblock %}

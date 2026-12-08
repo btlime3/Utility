@@ -2,16 +2,34 @@
    PDF 편집 — 한 화면 작업 공간
    왼쪽: 파일 목록 + 크게 보기 / 오른쪽: 페이지 격자
    여러 PDF/이미지를 올려 페이지 단위로 선택·회전·삭제·순서 변경 후
-   병합 / 분할 / 페이지 추출 / 이미지로 저장 / 암호 걸기 를 합니다.
+   병합 / 분할 / 페이지 추출 / 이미지로 저장 / 암호 걸기 · 풀기 / 문서 변환을 합니다.
    암호가 걸린 PDF 는 암호를 입력해 열면, 저장 결과가 암호 없는 PDF 가 됩니다.
+   페이지는 왼쪽 미리보기나 화면 가운데(크게 보기)에서 크게 볼 수 있습니다.
    ========================================================== */
 (() => {
   'use strict';
   const { PDFDocument, degrees } = PDFLib;
   const { $, $$ } = U;
 
-  // 파일 구분 배지 색 (흰 글자가 잘 보이는 진한 색 · 선택 표시용 파란색과 겹치지 않게)
-  const COLORS = ['#d9343a', '#0f8a7e', '#b45f06', '#7b3fbf', '#c02f7e', '#2f8a3c', '#6b5a43', '#0e7490'];
+  // 파일 구분 색: [점·체크 색, 배지 배경(연한 색), 배지 글자(같은 계열의 진한 색)]
+  // 눈에 덜 띄는 차분한 색으로, 선택 표시용 파란색과는 겹치지 않게
+  const COLORS = [
+    ['#12a594', '#dcf4f0', '#0b665c'], // 청록
+    ['#8b6ad6', '#ece6fa', '#553a9e'], // 보라
+    ['#dd9a0b', '#fbf0d3', '#7c5200'], // 호박
+    ['#e0708c', '#fbe6ec', '#9a3550'], // 장미
+    ['#43a25f', '#e2f3e6', '#276b3b'], // 초록
+    ['#3197c4', '#e0f0f8', '#17607f'], // 하늘
+    ['#e68250', '#fceadf', '#9a4822'], // 주황
+    ['#8c7b68', '#f0ebe5', '#5b4d3e'], // 갈색
+  ];
+  /** 파일 색을 CSS 변수로 (--fc 점 색, --fc-bg 배지 배경, --fc-ink 배지 글자) */
+  const colorVars = (s) => `--fc:${s.color};--fc-bg:${s.tint};--fc-ink:${s.ink}`;
+  const setColorVars = (el, s) => {
+    el.style.setProperty('--fc', s.color);
+    el.style.setProperty('--fc-bg', s.tint);
+    el.style.setProperty('--fc-ink', s.ink);
+  };
   const A4 = [595.28, 841.89]; // pt
   const A4_MARGIN = 28; // pt (약 1cm)
   const THUMB_W = 200; // 썸네일 렌더 너비 (CSS px)
@@ -30,12 +48,19 @@
   const splitInput = $('#pw-split-ranges');
   const extInput = $('#pw-ext-range');
   const pvStage = $('#pw-pv-stage');
+  const side = $('#pw-side');
+
+  U.registerIcons({
+    'lock-open': '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
+  });
 
   /**
    * 원본 파일
    * @type {{id:number, seq:number, kind:'pdf'|'image', name:string, base:string, color:string, file:File,
    *         pdf?:any, lib?:any, w?:number, h?:number, count:number, include:boolean, removed:boolean,
-   *         locked?:boolean, bytes?:ArrayBuffer, unlocking?:boolean, error?:string, decrypted?:boolean}[]}
+   *         locked?:boolean, bytes?:ArrayBuffer, unlocking?:boolean, error?:string, decrypted?:boolean,
+   *         raw?:ArrayBuffer, password?:string}[]}
+   * decrypted: 암호(또는 권한 제한)가 걸려 있던 PDF. raw 는 '암호 풀기'에서 원본 그대로 다시 열 때 쓰는 원본 바이트.
    */
   const sources = [];
   const srcById = new Map();
@@ -117,8 +142,11 @@
       else prog.fail('파일을 열지 못했습니다');
     }
     if (locked) {
-      U.toast(locked > 1 ? `암호가 걸린 PDF가 ${locked}개 있습니다. 파일 목록에서 암호를 입력하세요` : '암호가 걸린 PDF입니다. 파일 목록에서 암호를 입력하세요', 'info', 4000);
-      if (matchMedia('(hover: hover)').matches) focusUnlock(); // 휴대폰에서는 키보드가 갑자기 뜨지 않게
+      const where = mode === 'unlock' ? '위의 암호 칸에' : '파일 목록에서';
+      U.toast(locked > 1 ? `암호가 걸린 PDF가 ${locked}개 있습니다. ${where} 암호를 입력하세요` : `암호가 걸린 PDF입니다. ${where} 암호를 입력하세요`, 'info', 4000);
+      if (matchMedia('(hover: hover)').matches) { // 휴대폰에서는 키보드가 갑자기 뜨지 않게
+        if (mode === 'unlock') $('#pw-ul-pw').focus({ preventScroll: true }); else focusUnlock();
+      }
     } else if (added) U.toast(`${added}개 파일을 추가했습니다`, 'ok');
   }
 
@@ -133,9 +161,10 @@
 
   function newSource(f, kind) {
     const seq = srcSeq++;
+    const [color, tint, ink] = COLORS[seq % COLORS.length];
     return {
       id: seq + 1, seq, kind, file: f, name: f.name, base: U.baseName(f.name),
-      color: COLORS[seq % COLORS.length], include: true, removed: false, count: 0,
+      color, tint, ink, include: true, removed: false, count: 0,
     };
   }
 
@@ -156,7 +185,9 @@
     const count = Math.min(lib.getPageCount(), pdf.numPages);
     if (!count) U.fail('페이지가 없는 PDF입니다');
     // password: 문서 변환 때 글꼴 정보까지 다시 읽으려고 메모리에만 둠 (빈 암호 = 권한만 걸린 PDF)
-    return Object.assign(newSource(f, 'pdf'), { lib, pdf, count, decrypted: encrypted, password: encrypted ? '' : undefined });
+    return Object.assign(newSource(f, 'pdf'), {
+      lib, pdf, count, decrypted: encrypted, password: encrypted ? '' : undefined, raw: encrypted ? bytes : undefined,
+    });
   }
 
   async function openImage(f) {
@@ -166,10 +197,10 @@
     return src;
   }
 
-  /** 잠긴 PDF 를 암호로 열기 */
-  async function unlock(s, password) {
+  /** 잠긴 PDF 를 암호로 열기. quiet: 여러 파일을 한 번에 열 때 (알림·포커스 없이) */
+  async function unlock(s, password, { quiet = false } = {}) {
     if (s.unlocking) return;
-    if (!password) { s.error = '암호를 입력하세요'; renderFiles(); focusUnlock(s.id); return; }
+    if (!password) { s.error = '암호를 입력하세요'; renderFiles(); if (!quiet) focusUnlock(s.id); return; }
     s.unlocking = true;
     s.error = '';
     renderFiles();
@@ -179,16 +210,16 @@
       const count = Math.min(lib.getPageCount(), pdf.numPages);
       if (!count) U.fail('페이지가 없는 PDF입니다');
       commit();
-      Object.assign(s, { pdf, lib, count, locked: false, bytes: null, decrypted: true, password });
+      Object.assign(s, { pdf, lib, count, locked: false, raw: s.bytes, bytes: null, decrypted: true, password });
       addSource(s);
-      U.toast(`${s.name} 암호를 풀었습니다 · 저장하면 암호 없이 저장됩니다`, 'ok', 3500);
+      if (!quiet) U.toast(`${s.name} 암호를 풀었습니다 · 저장하면 암호 없이 저장됩니다`, 'ok', 3500);
     } catch (e) {
       if (!e.passwordWrong && !e.passwordNeeded) console.error(e);
       s.error = e.passwordWrong || e.passwordNeeded ? '암호가 맞지 않습니다' : e.userMessage || 'PDF를 열 수 없습니다';
     } finally {
       s.unlocking = false;
       render();
-      if (s.locked) focusUnlock(s.id, true);
+      if (s.locked && !quiet) focusUnlock(s.id, true);
     }
   }
 
@@ -382,7 +413,7 @@
       const el = cards.get(p.uid) || makeCard(p);
       if (grid.children[i] !== el) grid.insertBefore(el, grid.children[i] || null);
       const on = s.include;
-      el.style.setProperty('--fc', s.color);
+      setColorVars(el, s);
       el.style.setProperty('--rot', `${p.rot}deg`);
       el.classList.toggle('is-off', !on);
       el.classList.toggle('is-sel', selected.has(p.uid));
@@ -437,7 +468,7 @@
       const name = U.escapeHtml(s.name);
       const x = `<button type="button" class="pw-file-x" title="이 파일 빼기" aria-label="${name} 빼기"><span data-icon="x"></span></button>`;
       if (s.locked) {
-        return `<div class="pw-file is-locked" style="--fc:${s.color}" data-src="${s.id}">
+        return `<div class="pw-file is-locked" style="${colorVars(s)}" data-src="${s.id}">
           <span class="pw-file-lock" data-icon="lock"></span>
           <div class="pw-file-body"><span class="pw-file-name" title="${name}">${name}</span><span class="pw-file-meta">암호가 걸려 있습니다</span></div>
           ${x}
@@ -449,11 +480,12 @@
         </div>`;
       }
       const meta = s.kind === 'image' ? '이미지' : `${counts.get(s.id)}쪽`;
-      return `<div class="pw-file${s.include ? '' : ' is-off'}" style="--fc:${s.color}" data-src="${s.id}">
+      const freed = s.decrypted ? ` · <span class="pw-file-ok">${s.password === '' ? '권한 제한 해제됨' : '암호 해제됨'}</span>` : '';
+      return `<div class="pw-file${s.include ? '' : ' is-off'}" style="${colorVars(s)}" data-src="${s.id}">
         <input type="checkbox" class="pw-file-check"${s.include ? ' checked' : ''} title="${s.include ? '체크를 풀면 이 파일은 결과에서 빠집니다' : '체크하면 결과에 다시 포함됩니다'}" aria-label="${name} 포함">
         <button type="button" class="pw-file-body" title="${name} — 첫 페이지 보기">
           <span class="pw-file-name"><span class="pw-dot"></span>${name}</span>
-          <span class="pw-file-meta">${meta}${s.decrypted ? ' · <span class="pw-file-ok">암호 해제됨 · 저장하면 암호 없이 저장됩니다</span>' : ''}</span>
+          <span class="pw-file-meta"${s.decrypted ? ' title="저장하면 암호 없이 저장됩니다"' : ''}>${meta}${freed}</span>
         </button>
         ${x}
       </div>`;
@@ -550,7 +582,7 @@
       pvStage.innerHTML = '<p class="pw-pv-empty">페이지를 클릭하면 여기에 크게 보입니다</p>';
       $('#pw-pv-title').innerHTML = '';
       $('#pw-pv-pos').textContent = '';
-      ['#pw-pv-prev', '#pw-pv-next', '#pw-pv-rot-l', '#pw-pv-rot-r'].forEach((s) => { $(s).disabled = true; });
+      ['#pw-pv-prev', '#pw-pv-next', '#pw-pv-rot-l', '#pw-pv-rot-r', '#pw-pv-zoom'].forEach((s) => { $(s).disabled = true; });
       return;
     }
     let idx = pages.findIndex((p) => p.uid === pvUid);
@@ -565,13 +597,13 @@
     const ls = live();
     const m = ls.findIndex((x) => x.uid === p.uid);
 
-    $('#pw-pv-title').innerHTML = `<span class="pw-badge" style="--fc:${s.color}"><span class="nm"></span><span class="pg"></span></span>`;
+    $('#pw-pv-title').innerHTML = `<span class="pw-badge" style="${colorVars(s)}"><span class="nm"></span><span class="pg"></span></span>`;
     $('#pw-pv-title .nm').textContent = s.name;
     $('#pw-pv-title .pg').textContent = s.kind === 'pdf' ? `p.${p.index + 1}` : '';
     $('#pw-pv-pos').textContent = m >= 0 ? `전체 ${ls.length}쪽 중 ${m + 1}번째` : '결과에서 빠진 파일의 페이지';
     $('#pw-pv-prev').disabled = idx === 0;
     $('#pw-pv-next').disabled = idx === pages.length - 1;
-    $('#pw-pv-rot-l').disabled = $('#pw-pv-rot-r').disabled = false;
+    $('#pw-pv-rot-l').disabled = $('#pw-pv-rot-r').disabled = $('#pw-pv-zoom').disabled = false;
 
     const W = Math.max(80, pvStage.clientWidth - 24);
     const H = Math.max(120, pvStage.clientHeight - 24);
@@ -626,6 +658,188 @@
   $('#pw-pv-next').addEventListener('click', () => stepPreview(1));
   $('#pw-pv-rot-l').addEventListener('click', () => rotatePreviewPage(-90));
   $('#pw-pv-rot-r').addEventListener('click', () => rotatePreviewPage(90));
+  $('#pw-pv-zoom').addEventListener('click', () => openLightbox(pvUid));
+  pvStage.addEventListener('click', (e) => { if (e.target.closest('canvas')) openLightbox(pvUid); });
+
+  /* 왼쪽 패널 너비: 사이의 손잡이를 끌어 조절 (이 브라우저에 기억) */
+  const SIDE_KEY = 'utility.pdf.sideWidth';
+  const resizer = $('#pw-resize');
+  const sideMax = () => Math.max(320, Math.min(900, Math.round(work.clientWidth * 0.62)));
+  const setSideWidth = (w, save) => {
+    if (w == null) { work.style.removeProperty('--pw-side-w'); if (save) localStorage.removeItem(SIDE_KEY); return; }
+    const v = Math.round(Math.max(280, Math.min(sideMax(), w)));
+    work.style.setProperty('--pw-side-w', `${v}px`);
+    if (save) { try { localStorage.setItem(SIDE_KEY, String(v)); } catch { /* 저장 못 해도 무시 */ } }
+  };
+  try { const w = Number(localStorage.getItem(SIDE_KEY)); if (w > 0) setSideWidth(w); } catch { /* 무시 */ }
+  resizer.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    resizer.setPointerCapture(e.pointerId);
+    const x0 = e.clientX;
+    const w0 = side.getBoundingClientRect().width;
+    resizer.classList.add('is-active');
+    document.documentElement.classList.add('pw-resizing');
+    const move = (ev) => setSideWidth(w0 + ev.clientX - x0);
+    const up = () => {
+      resizer.removeEventListener('pointermove', move);
+      resizer.classList.remove('is-active');
+      document.documentElement.classList.remove('pw-resizing');
+      setSideWidth(side.getBoundingClientRect().width, true);
+    };
+    resizer.addEventListener('pointermove', move);
+    resizer.addEventListener('pointerup', up, { once: true });
+    resizer.addEventListener('pointercancel', up, { once: true });
+  });
+  resizer.addEventListener('dblclick', () => setSideWidth(null, true));
+
+  /* ======================= 크게 보기 (화면 가운데) ======================= */
+  const lb = $('#pw-lb');
+  const lbView = $('#pw-lb-view');
+  let lbUid = null;
+  let lbWidth = false; // true: 폭에 맞춤(세로 스크롤) / false: 화면에 맞춤
+  let lbKey = '';
+  let lbToken = 0;
+  const lbOpen = () => !lb.hidden;
+
+  function openLightbox(uid) {
+    if (uid == null || !pageByUid(uid)) return;
+    lbUid = uid;
+    lbKey = '';
+    if (!lbOpen()) {
+      lb.hidden = false;
+      document.documentElement.style.overflow = 'hidden';
+      lbView.replaceChildren();
+      $('#pw-lb-close').focus({ preventScroll: true });
+    }
+    lbRender();
+  }
+  function closeLightbox() {
+    if (!lbOpen()) return;
+    lb.hidden = true;
+    lbToken++;
+    lbKey = '';
+    document.documentElement.style.overflow = '';
+    $$('canvas', lbView).forEach((c) => { c.width = c.height = 0; });
+    lbView.replaceChildren();
+    if (lbUid != null && pageByUid(lbUid)) showPage(lbUid, { scroll: true });
+  }
+  function lbStep(d) {
+    const i = pages.findIndex((p) => p.uid === lbUid);
+    const j = i + d;
+    if (i < 0 || j < 0 || j >= pages.length) return;
+    lbUid = pages[j].uid;
+    showPage(lbUid);
+    lbView.scrollTop = 0;
+    lbRender();
+  }
+  function lbSetWidth(on) {
+    lbWidth = on;
+    lb.classList.toggle('is-width', on);
+    const b = $('#pw-lb-fit');
+    b.setAttribute('aria-pressed', String(on));
+    b.title = on ? '화면에 맞추기 (Z)' : '폭에 맞춰 크게 (Z)';
+    b.innerHTML = U.icon(on ? 'zoom-out' : 'zoom-in');
+    lbRender();
+  }
+
+  function lbRender() {
+    if (!lbOpen()) return;
+    let idx = pages.findIndex((p) => p.uid === lbUid);
+    if (idx < 0) { // 보던 페이지가 지워짐
+      if (!pages.length) { closeLightbox(); return; }
+      idx = Math.min(Math.max(0, pvLastIdx), pages.length - 1);
+      lbUid = pages[idx].uid;
+    }
+    const p = pages[idx];
+    const s = srcOf(p);
+    const ls = live();
+    const m = ls.findIndex((x) => x.uid === p.uid);
+    $('#pw-lb-title').innerHTML = `<span class="pw-badge" style="${colorVars(s)}"><span class="nm"></span><span class="pg"></span></span>`;
+    $('#pw-lb-title .nm').textContent = s.name;
+    $('#pw-lb-title .pg').textContent = s.kind === 'pdf' ? `p.${p.index + 1}` : '';
+    $('#pw-lb-title .pw-badge').title = s.name;
+    $('#pw-lb-pos').textContent = m >= 0 ? `${m + 1} / ${ls.length}` : '결과에서 빠진 페이지';
+    $('#pw-lb-prev').disabled = idx === 0;
+    $('#pw-lb-next').disabled = idx === pages.length - 1;
+
+    const cs = getComputedStyle(lbView);
+    const W0 = lbView.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const H0 = lbView.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    // 반올림으로 1~2px 넘쳐 스크롤바가 생기지 않도록 약간 여유
+    const W = Math.max(120, (lbWidth ? Math.min(W0, 1200) : W0) - 4);
+    const H = lbWidth ? 1e6 : Math.max(120, H0 - 4);
+    const key = `${keyOf(p)}|${p.rot}|${W}x${H}`;
+    if (key === lbKey) return;
+    lbKey = key;
+    const token = ++lbToken;
+    const old = $('canvas', lbView);
+    if (!old) lbView.innerHTML = '<span class="pw-spin"></span>';
+    drawPreview(p, s, W, H).then((canvas) => {
+      if (token !== lbToken || !lbOpen()) { canvas.width = canvas.height = 0; return; }
+      canvas.title = lbWidth ? '클릭하면 화면에 맞춥니다' : '클릭하면 폭에 맞춰 크게 봅니다';
+      $$('canvas', lbView).forEach((c) => { c.width = c.height = 0; });
+      lbView.replaceChildren(canvas);
+    }).catch((e) => {
+      console.error(e);
+      if (token === lbToken) { lbKey = ''; lbView.innerHTML = '<p class="pw-pv-empty">페이지를 그리지 못했습니다</p>'; }
+    });
+  }
+
+  $('#pw-lb-close').addEventListener('click', closeLightbox);
+  $('#pw-lb-prev').addEventListener('click', () => lbStep(-1));
+  $('#pw-lb-next').addEventListener('click', () => lbStep(1));
+  $('#pw-lb-fit').addEventListener('click', () => lbSetWidth(!lbWidth));
+  const lbRotate = (d) => {
+    const p = pageByUid(lbUid);
+    if (!p) return;
+    commit();
+    p.rot = norm(p.rot + d);
+    render();
+  };
+  $('#pw-lb-rot-l').addEventListener('click', () => lbRotate(-90));
+  $('#pw-lb-rot-r').addEventListener('click', () => lbRotate(90));
+  // 페이지를 누르면 폭 맞춤 ↔ 화면 맞춤, 바깥(어두운 곳)을 누르면 닫기
+  let lbDown = null;
+  lbView.addEventListener('pointerdown', (e) => { lbDown = { x: e.clientX, y: e.clientY, t: e.target }; });
+  lbView.addEventListener('pointerup', (e) => {
+    const d = lbDown;
+    lbDown = null;
+    if (!d) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    // 터치로 옆으로 밀면 이전/다음 페이지 (폭 맞춤 상태에서는 가로 스크롤과 겹치지 않게 제외)
+    if (e.pointerType !== 'mouse' && !lbWidth && Math.abs(dx) > 60 && Math.abs(dy) < 60) { lbStep(dx < 0 ? 1 : -1); return; }
+    if (Math.hypot(dx, dy) > 8) return; // 스크롤·드래그였음
+    if (d.t.closest('canvas')) lbSetWidth(!lbWidth);
+    else if (d.t === lbView) closeLightbox();
+  });
+  lb.addEventListener('pointerdown', (e) => { if (e.target === lb) closeLightbox(); });
+  document.addEventListener('keydown', (e) => {
+    if (!lbOpen()) return;
+    const k = e.key;
+    let handled = true;
+    if (k === 'Escape') closeLightbox();
+    else if (k === 'ArrowLeft' || k === 'PageUp') lbStep(-1);
+    else if (k === 'ArrowRight' || k === 'PageDown') lbStep(1);
+    else if (k === 'Home') { lbUid = pages[0]?.uid; lbStep(0); }
+    else if (k === 'End') { lbUid = pages[pages.length - 1]?.uid; lbStep(0); }
+    else if ((k === 'z' || k === 'Z') && !e.ctrlKey && !e.metaKey) lbSetWidth(!lbWidth);
+    else if (k === 'Tab') { // 포커스가 뒤 화면으로 나가지 않게
+      const f = $$('button:not(:disabled)', lb);
+      const i = f.indexOf(document.activeElement);
+      const n = f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length];
+      n?.focus();
+    } else if (k === 'Delete' || k === 'Backspace' || ((e.ctrlKey || e.metaKey) && /^[azy]$/i.test(k))) {
+      // 크게 보는 중에는 페이지 삭제·전체 선택·실행 취소 단축키를 막음
+    } else handled = false;
+    if (handled) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  let lbResizeTimer = 0;
+  window.addEventListener('resize', () => {
+    if (!lbOpen()) return;
+    clearTimeout(lbResizeTimer);
+    lbResizeTimer = setTimeout(lbRender, 150);
+  });
 
   // 왼쪽 패널은 상단 도구 막대 바로 아래에 붙어 있도록 높이를 맞춤
   const setSideTop = () => {
@@ -646,6 +860,7 @@
     renderStatus();
     renderPreview();
     setSideTop();
+    if (lbOpen()) lbRender();
   }
 
   /** 선택만 바뀌었을 때 (드래그 선택 중 등) 가볍게 갱신 */
@@ -733,10 +948,24 @@
     else if (!pw1) msg = '열기 암호를 입력하세요';
     else if (!pw2) msg = '확인용으로 한 번 더 입력하세요';
     else if (pw1 !== pw2) { msg = '암호가 서로 다릅니다'; bad = true; }
-    else msg = `${n}쪽 · AES-256`;
+    else msg = `${n}쪽 · AES-256${[...pw1].length < 8 ? ' · 짧은 암호 · 8자 이상 권장' : ''}`;
     pst.textContent = msg;
     pst.classList.toggle('err', bad);
     $('#pw-prot-run').disabled = !n || !pw1 || pw1 !== pw2;
+
+    // 암호 풀기
+    const ulT = unlockTargets();
+    const ulLocked = lockedLeft().length;
+    const ust = $('#pw-ul-status');
+    ust.classList.remove('err');
+    if (ulMsg) { ust.textContent = ulMsg.text; ust.classList.toggle('err', !!ulMsg.err); }
+    else if (ulLocked) ust.textContent = `암호를 입력하세요 · ${ulLocked}개 잠김`;
+    else if (ulT.length) ust.textContent = `${ulT.length}개 파일 · 암호 해제됨`;
+    else ust.textContent = sources.some((s) => !s.removed) ? '암호가 걸린 PDF가 없습니다' : '';
+    $('#pw-ul-name').placeholder = ulT.length > 1 ? 'unlocked.zip' : ulT.length ? `${ulT[0].base}_unlocked.pdf` : 'unlocked.pdf';
+    $('#pw-ul-run .lbl').textContent = ulT.length > 1 ? `${ulT.length}개 암호 풀어 저장` : '암호 풀어 저장';
+    $('#pw-ul-run').disabled = !ulT.length;
+    $('#pw-ul-open').disabled = !ulLocked;
 
     // 문서로 변환
     $('#pw-conv-name').placeholder = `${one ? one.base : 'merged'}.${convFmt}`;
@@ -797,7 +1026,7 @@
   $('#pw-sel-none').addEventListener('click', clearSelection);
 
   document.addEventListener('keydown', (e) => {
-    if (!pages.length || document.querySelector('.modal-backdrop')) return;
+    if (!pages.length || document.querySelector('.modal-backdrop') || lbOpen()) return;
     if (typing(e.target)) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
@@ -808,6 +1037,10 @@
     else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
     else if (!mod && !e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); stepPreview(-1); }
     else if (!mod && !e.altKey && e.key === 'ArrowRight') { e.preventDefault(); stepPreview(1); }
+    else if (!mod && !e.altKey && e.key === 'Enter' && pvUid != null && !e.target.closest?.('button, a, summary')) {
+      e.preventDefault();
+      openLightbox(pvUid);
+    }
   });
 
   /* ======================= 선택 · 드래그 ======================= */
@@ -1010,6 +1243,11 @@
     scrollRaf = requestAnimationFrame(step);
   }
 
+  stage.addEventListener('dblclick', (e) => {
+    const card = e.target.closest('.pw-card');
+    if (!card || e.target.closest('.pw-check, .pw-cut')) return;
+    openLightbox(Number(card.dataset.uid));
+  });
   stage.addEventListener('click', (e) => {
     const card = e.target.closest('.pw-card');
     if (!card) return;
@@ -1352,6 +1590,127 @@
       U.download(data, name, 'application/pdf');
     }, { doneText: `${name} · 암호 설정됨` });
     U.toast(`${name} 저장 · 암호 설정됨 · ${ls.length}쪽`, 'ok');
+  }));
+
+  /* ======================= 암호 풀기 ======================= */
+  /*
+   * 암호(또는 인쇄·복사 같은 권한 제한)가 걸려 있던 PDF 를 암호 없는 PDF 로 저장합니다.
+   * 페이지를 건드리지 않았으면 원본 문서를 그대로 다시 열어 암호 정보만 없애므로
+   * 책갈피·링크·양식·문서 정보가 그대로 남습니다. 회전·삭제·순서 변경을 했다면 보이는 그대로 저장합니다.
+   */
+  const ulPw = $('#pw-ul-pw');
+  let ulMsg = null; // 암호 풀기 상태 문구 { text, err } (다음 입력 전까지 표시)
+  const lockedLeft = () => sources.filter((s) => !s.removed && s.locked);
+  const unlockTargets = () => sources
+    .filter((s) => !s.removed && s.decrypted && s.include && pages.some((p) => p.src === s.id))
+    .sort((a, b) => pages.findIndex((p) => p.src === a.id) - pages.findIndex((p) => p.src === b.id));
+
+  $('#pw-ul-eye').addEventListener('click', (e) => {
+    const show = ulPw.type === 'password';
+    ulPw.type = show ? 'text' : 'password';
+    e.currentTarget.setAttribute('aria-pressed', String(show));
+    e.currentTarget.classList.toggle('on', show);
+  });
+  ulPw.addEventListener('input', () => { if (ulMsg) { ulMsg = null; renderStatus(); } });
+  $('#pw-ul-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const list = lockedLeft();
+    const password = ulPw.value;
+    if (!list.length) return;
+    if (!password) { ulMsg = { text: '암호를 입력하세요', err: true }; renderStatus(); ulPw.focus(); return; }
+    const btn = $('#pw-ul-open');
+    await U.busy(btn, async () => {
+      for (const s of list) await unlock(s, password, { quiet: true });
+    });
+    const opened = list.filter((s) => !s.locked).length;
+    const left = list.length - opened;
+    if (!opened) ulMsg = { text: '암호가 맞지 않습니다', err: true };
+    else ulMsg = { text: left ? `${opened}개 열림 · ${left}개는 다른 암호가 필요합니다` : `${opened}개 열림 · 저장할 수 있습니다` };
+    if (opened) { ulPw.value = ''; U.toast(`${opened}개 파일의 암호를 풀었습니다`, 'ok'); }
+    renderStatus();
+    if (!opened || left) { ulPw.focus(); ulPw.select(); }
+  });
+
+  /**
+   * 복호화해 연 문서에서 암호 흔적을 없애고 빠진 정보를 되살림.
+   * - 암호 사전(/Filter /Standard …) 객체와 트레일러의 /Encrypt 참조 삭제
+   * - 옛 교차 참조 스트림(/Type /XRef)은 저장할 때 새로 만들어지므로 삭제 (암호 참조가 들어 있음)
+   * - pdf-lib(cantoo)이 교차 참조 스트림을 쓰는 PDF 를 복호화하면 트레일러의 /Info(제목·작성자 등) 참조를
+   *   놓치는 경우가 있어, 원본 바이트의 트레일러에서 찾아 다시 연결
+   */
+  function stripEncryption(doc, raw) {
+    const { PDFDict, PDFName, PDFRef, PDFRawStream, PDFInvalidObject } = PDFLib;
+    const ctx = doc.context;
+    delete ctx.trailerInfo.Encrypt;
+    const FILTER = PDFName.of('Filter'), STANDARD = PDFName.of('Standard'), TYPE = PDFName.of('Type'), XREF = PDFName.of('XRef');
+    const ascii = new TextDecoder('latin1');
+    for (const [ref, obj] of ctx.enumerateIndirectObjects()) {
+      const dict = obj instanceof PDFDict ? obj : obj instanceof PDFRawStream ? obj.dict : null;
+      if (dict && dict.get(FILTER) === STANDARD && dict.has(PDFName.of('O')) && dict.has(PDFName.of('U'))) ctx.delete(ref);
+      else if (dict && obj instanceof PDFRawStream && dict.get(TYPE) === XREF) ctx.delete(ref);
+      else if (PDFInvalidObject && obj instanceof PDFInvalidObject && /\/Type\s*\/XRef/.test(ascii.decode(obj.data.subarray(0, 400)))) ctx.delete(ref);
+    }
+    if (!(ctx.lookup(ctx.trailerInfo.Info) instanceof PDFDict) && raw) {
+      // 파일 끝(최신 트레일러) → 앞부분(선형화 PDF 의 첫 트레일러) 순서로 /Info n g R 을 찾음
+      const u8 = new Uint8Array(raw);
+      const find = (part) => { let m = null; for (const x of ascii.decode(part).matchAll(/\/Info\s+(\d+)\s+(\d+)\s+R/g)) m = x; return m; };
+      const m = find(u8.subarray(Math.max(0, u8.length - 262144))) || find(u8.subarray(0, 65536));
+      if (m) {
+        const ref = PDFRef.of(Number(m[1]), Number(m[2]));
+        if (ctx.lookup(ref) instanceof PDFDict) ctx.trailerInfo.Info = ref;
+      }
+    }
+  }
+
+  /** 암호를 푼 PDF 바이트 (step: 진행 함수) */
+  async function unlockedBytes(s, step) {
+    const own = pages.filter((p) => p.src === s.id);
+    const pristine = own.length === s.count && own.every((p, i) => p.index === i && !p.rot);
+    if (pristine && s.raw) {
+      // 원본 그대로 (책갈피·링크·양식·문서 정보 유지). 문제가 생기면 아래의 '보이는 그대로' 방식으로
+      try {
+        step?.(0.05, '암호 푸는 중');
+        const doc = await PDFDocument.load(s.raw, { password: s.password ?? '', updateMetadata: false });
+        stripEncryption(doc, s.raw);
+        await yieldUI();
+        step?.(0.6, 'PDF 파일 쓰는 중');
+        return await doc.save({ objectsPerTick: 200, updateFieldAppearances: false });
+      } catch (e) {
+        console.warn('원본 그대로 저장하지 못해 페이지를 복사해 저장합니다', e);
+      }
+    }
+    return buildPdf(own, step);
+  }
+
+  const ulBtn = $('#pw-ul-run');
+  ulBtn.addEventListener('click', () => U.busy(ulBtn, async () => {
+    const targets = unlockTargets();
+    if (!targets.length) U.fail(lockedLeft().length ? '먼저 암호를 입력해 PDF를 여세요' : '암호가 걸린 PDF를 올리세요');
+    const multi = targets.length > 1;
+    const typed = safeName($('#pw-ul-name').value);
+    const files = await U.withProgress('암호 풀어 저장', async (p) => {
+      const out = [];
+      const end = multi ? 0.9 : 1;
+      for (let i = 0; i < targets.length; i++) {
+        const s = targets[i];
+        const sub = span(p, (i / targets.length) * end, ((i + 1) / targets.length) * end);
+        sub(0, `${i + 1}/${targets.length} · ${s.name}`);
+        out.push({ name: `${safeName(s.base)}_unlocked.pdf`, data: await unlockedBytes(s, sub) });
+        await yieldUI();
+      }
+      const seen = new Map();
+      out.forEach((f) => {
+        const n = seen.get(f.name) || 0;
+        seen.set(f.name, n + 1);
+        if (n) f.name = f.name.replace(/\.pdf$/, `_${n + 1}.pdf`);
+      });
+      if (!multi) U.download(out[0].data, typed ? pdfName(typed) : out[0].name, 'application/pdf');
+      else await zipAndDownload(out, typed ? (/\.zip$/i.test(typed) ? typed : `${typed}.zip`) : 'unlocked.zip', span(p, 0.9, 1));
+      return out;
+    }, { doneText: (out) => (out.length > 1 ? `${out.length}개 파일 · 암호 없이 저장` : `${out[0].name} · 암호 없이 저장`) });
+    ulMsg = null;
+    renderStatus();
+    U.toast(files.length > 1 ? `${files.length}개 파일을 암호 없이 저장했습니다` : '암호 없이 저장했습니다', 'ok');
   }));
 
   /* ======================= PDF → 이미지 ======================= */
