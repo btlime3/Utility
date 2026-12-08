@@ -8,13 +8,15 @@
 
 <div class="app-grid">
   {% for a in apps %}
-  <article class="app-card" style="--i: {{ loop.index0 }}">
-    <div class="app-card-top">
-      <span class="app-icon cat-{{ a.id }}" data-icon="cat-{{ a.id }}"></span>
+  <article class="app-card" style="--i: {{ loop.index0 }}; --c: var(--c-{{ a.id }})">
+    <div class="app-card-head">
+      <img class="app-art" src="{{ static_url('img/apps/' ~ a.id ~ '.webp') }}" alt="" width="60" height="60" decoding="async">
+      <div class="app-card-title">
+        <h2><a class="app-card-link" href="{{ a.url }}">{{ a.title }}</a></h2>
+        <p class="muted small">{{ a.short or a.desc }}</p>
+      </div>
       <span class="app-card-go" data-icon="arrow-right"></span>
     </div>
-    <h2><a class="app-card-link" href="{{ a.url }}">{{ a.title }}</a></h2>
-    <p class="muted small">{{ a.desc }}</p>
     <div class="app-card-features">
       {% for f in a.features %}<a href="{{ a.url }}#{{ f.id }}">{{ f.name }}</a>{% endfor %}
     </div>

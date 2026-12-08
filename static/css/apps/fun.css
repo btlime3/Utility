@@ -1,5 +1,4 @@
 /* 사다리 · 뽑기 */
-.app-head .cat-fun { color: #d6409f; background: color-mix(in srgb, #d6409f 12%, transparent); }
 .fun-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 860px) { .fun-layout { grid-template-columns: 1fr; } }
 .fun-inputs .textarea { min-height: 0; resize: vertical; }

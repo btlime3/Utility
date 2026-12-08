@@ -39,6 +39,7 @@ class App:
     libs: tuple[str, ...] = field(default_factory=tuple)
     wide: bool = False  # 작업 공간형 페이지(넓은 화면)
     css: bool = False  # static/css/apps/<id>.css 사용
+    short: str = ""  # 홈 카드에 쓰는 한 줄 소개 (없으면 desc)
 
     @property
     def url(self) -> str:
@@ -75,23 +76,28 @@ APPS: list[App] = [
             Feature("merge", "회전 · 삭제 · 순서"),
             Feature("images", "PDF → 이미지"),
             Feature("merge", "이미지 → PDF"),
-            Feature("protect", "암호 걸기 · 풀기"),
+            Feature("protect", "암호 걸기"),
+            Feature("unlock", "암호 풀기"),
             Feature("convert", "DOCX · HWPX 변환"),
         ),
         libs=("pdf-lib", "pdfjs", "jszip"), wide=True, css=True,
+        short="여러 PDF를 한 화면에서 합치고, 나누고, 변환합니다.",
     ),
     App(
         "image", "이미지", "이미지 편집",
-        "자르기·합치기·텍스트·펜·모자이크를 한 곳에서. 복사, 용량 줄이기와 형식 변환까지.",
+        "자르기·합치기·텍스트·펜·도형·모자이크를 레이어로. 복사, 용량 줄이기와 형식 변환까지.",
         (
             Feature("crop", "자르기"),
             Feature("merge", "합치기"),
             Feature("text", "텍스트"),
             Feature("pen", "펜 그리기"),
+            Feature("shape", "도형"),
             Feature("mosaic", "모자이크"),
-            Feature("save", "용량 줄이기 · 형식 변환"),
+            Feature("compress", "용량 줄이기"),
+            Feature("save", "형식 변환 · 저장"),
         ),
         libs=("jszip",), wide=True, css=True,
+        short="레이어로 편집하고, 가볍게 줄여서 저장합니다.",
     ),
     App(
         "calc", "계산기", "계산기",
@@ -100,6 +106,7 @@ APPS: list[App] = [
             Feature("percent", "퍼센트"),
             Feature("discount", "할인율"),
         ),
+        short="퍼센트와 할인율을 입력하는 즉시 계산합니다.",
     ),
     App(
         "text", "텍스트", "텍스트",
@@ -116,6 +123,7 @@ APPS: list[App] = [
             Feature("qr", "QR 코드"),
         ),
         css=True,
+        short="글자 수부터 JSON, 해시, 난수, QR 코드까지.",
     ),
 ]
 
@@ -130,6 +138,7 @@ APPS += [
             Feature("team", "팀 나누기"),
         ),
         wide=True, css=True,
+        short="사다리타기와 돌림판으로 재미있게 정합니다.",
     ),
     App(
         "test", "테스트", "접속 환경 테스트",
@@ -140,6 +149,7 @@ APPS += [
             Feature("speed", "인터넷 속도"),
         ),
         css=True,
+        short="기기 정보, 접속 IP, 인터넷 속도를 확인합니다.",
     ),
 ]
 

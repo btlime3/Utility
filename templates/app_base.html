@@ -5,8 +5,8 @@
 {% endblock %}
 
 {% block content %}
-<div class="app-head">
-  <span class="app-icon cat-{{ app.id }}" data-icon="cat-{{ app.id }}"></span>
+<div class="app-head" style="--c: var(--c-{{ app.id }})">
+  <img class="app-art" src="{{ static_url('img/apps/' ~ app.id ~ '.webp') }}" alt="" width="44" height="44" decoding="async">
   <div class="app-head-text">
     <h1>{{ app.title }}</h1>
     <p class="muted small">{{ app.desc }}</p>
